@@ -47,3 +47,5 @@ export * from "./empirical-world-model.js";
 export * from "./intelligence-native-jev.js";
 export * from "./intelligence-zerogpu.js";
 export * from "./intelligence-provider-catalog.js";
+
+export * from "./smartgateway.js";
