@@ -18,6 +18,8 @@ import { ensureAgentCredentials } from "./credentials.js";
 import { compareComputeAttraction, evaluateComputeForecast, forecastComputeNetwork, planComputePlacement, type ComputeSnapshot, type ObservedComputePeriod } from "./compute-intelligence.js";
 import { collectComputeMarket, COMPUTE_SCOUT_SOURCES, type ComputeScoutSource } from "./compute-scout.js";
 
+import { discoverCapacityLeads, marketCapacityLeads, rankCapacity, omniRouteLeads, extractOmniCatalog } from "./capacity-scout.js";
+
 const root = process.cwd();
 const registry = new CapabilityRegistry(join(root, ".jevrouter", "capabilities"));
 
@@ -44,8 +46,30 @@ async function main(): Promise<void> {
 async function compute(args: string[]): Promise<void> {
   const [subcommand, ...rest] = args;
   if (subcommand === "scout") return await computeScout(rest);
+  if (subcommand === "capacity-discover") {
+    const report = await discoverCapacityLeads();
+    const file = option(rest, "--snapshot");
+    const market = file ? marketCapacityLeads(JSON.parse(await readFile(file,"utf8"))) : [];
+    const ledger = option(rest,"--omniroute-ledger");
+    const revision = option(rest,"--omniroute-revision");
+    if (Boolean(ledger) !== Boolean(revision)) throw new Error("ledger and revision must be supplied together");
+    const upstream = ledger && revision ? omniRouteLeads(JSON.parse(await readFile(ledger,"utf8")),revision) : [];
+    const catalog = option(rest,"--omniroute-catalog");
+    const catalogLeads = catalog ? extractOmniCatalog(JSON.parse(await readFile(catalog,"utf8"))) : [];
+    const payload = JSON.stringify({...report,market,upstream,catalogLeads,authority:"none"},null,2);
+    const out = option(rest,"--out");
+    if(out) await writeFile(out,payload+"\n",{flag:"wx",mode:0o600}); else console.log(payload);
+    return;
+  }
+  if (subcommand === "capacity-rank") {
+    const file = option(rest,"--input");
+    if(!file) throw new Error("--input required");
+    const input = JSON.parse(await readFile(file,"utf8"));
+    console.log(JSON.stringify({authority:"decision_only",candidates:rankCapacity(input.capacity,input.request)},null,2));
+    return;
+  }
   if (subcommand !== "forecast" && subcommand !== "place" && subcommand !== "backtest") {
-    throw new Error("usage: jevrouter compute scout|forecast|place|backtest");
+    throw new Error("usage: jevrouter compute scout|capacity-discover|capacity-rank|forecast|place|backtest");
   }
   const path = option(rest, "--snapshot");
   if (!path) throw new Error("--snapshot is required");
