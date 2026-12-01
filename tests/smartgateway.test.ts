@@ -22,3 +22,7 @@ test("rejects remote, credentialed and unified endpoints", () => {
     assert.equal(resolveSmartGatewayTarget(result(),{fast:{...target,baseUrl}}),null);
   }
 });
+
+test("configured market gate vetoes selected model when catalog is absent",()=>{
+ assert.equal(resolveSmartGatewayTarget(result(),{fast:{...target,market:{provider:"nous",reference:"fast",freeOnly:true,evidencePath:"/nonexistent-model-market.json"}}}),null);
+});
