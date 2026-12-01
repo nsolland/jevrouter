@@ -50,7 +50,9 @@ test("select orders by route then cost, and filters", async () => {
   const up = await upstream();
   const gw = new SmartGateway(parseGatewayConfig(config(up.url)));
   assert.deepEqual(gw.select({ route: "FREE" }).sort(), ["backup", "prime"]);
-  assert.deepEqual(gw.select({ order: ["backup", "prime"] }).slice(0, 2).sort(), ["backup", "prime"]);
+  // Explicit order is a hard preference and is not re-sorted; the rest follows sorted.
+  assert.deepEqual(gw.select({ order: ["backup"] }), ["backup", "prime"]);
+  assert.deepEqual(gw.select({ order: ["prime", "backup"] }), ["prime", "backup"]);
   assert.deepEqual(gw.select({ route: "PERFORMANCE" }), []);
   await up.close();
 });

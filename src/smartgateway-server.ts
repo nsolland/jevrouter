@@ -125,18 +125,20 @@ export class SmartGateway {
   select(request: { route?: GatewayRoute; maxCostUsd?: number; minQuality?: number; order?: string[] }): string[] {
     const maxCost = request.maxCostUsd ?? Number.POSITIVE_INFINITY;
     const minQ = request.minQuality ?? 0;
-    const rank = (u: GatewayUpstream) => u.route === "PERFORMANCE" ? -1 : 1;
     const eligible = this.names().filter(n => {
       const u = this.config.upstreams[n]!;
       return (request.route === undefined || u.route === request.route) &&
         u.maxCostUsd <= maxCost && (u.quality ?? 0) >= minQ;
     });
-    const ordered = request.order ? request.order.filter(n => eligible.includes(n)) : eligible;
-    const rest = eligible.filter(n => !ordered.includes(n));
-    return [...ordered, ...rest].sort((a, b) => {
-      const ua = this.config.upstreams[a]!, ub = this.config.upstreams[b]!;
-      return rank(ua) - rank(ub) || ua.maxCostUsd - ub.maxCostUsd || (ub.quality ?? 0) - (ua.quality ?? 0);
-    });
+    const rank = (n: string) => { const u = this.config.upstreams[n]!; return u.route === "PERFORMANCE" ? -1 : 1; };
+    const cmp = (a: string, b: string) => { const ua = this.config.upstreams[a]!, ub = this.config.upstreams[b]!; return rank(a) - rank(b) || ua.maxCostUsd - ub.maxCostUsd || (ub.quality ?? 0) - (ua.quality ?? 0); };
+    if (request.order) {
+      // An explicit order is a hard preference: pin it, then append the rest sorted.
+      const pinned = request.order.filter(n => eligible.includes(n));
+      const rest = eligible.filter(n => !pinned.includes(n)).sort(cmp);
+      return [...pinned, ...rest];
+    }
+    return [...eligible].sort(cmp);
   }
 
   /** Forward an OpenAI-compatible chat completion to one upstream and record the ledger entry. */
