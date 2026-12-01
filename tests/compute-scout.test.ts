@@ -149,3 +149,14 @@ test("unique sources and bounded HTTP timeouts are validated", async () => {
   await assert.rejects(collectComputeMarket({ timeoutMs: 0 }), /timeoutMs/);
   assert.ok(COMPUTE_SCOUT_SOURCES.includes("salad"));
 });
+
+test("FreeLLMAPI is an explicit source and unsigned catalogs add no capacity", async () => {
+  assert.ok(COMPUTE_SCOUT_SOURCES.includes("freellmapi"));
+  const report = await collectComputeMarket({sources:["freellmapi"]},{now,fetch:stub((url,init)=>{
+    assert.equal(url,"https://api.freellmapi.co/v1/latest");
+    assert.equal(init.redirect,"error");
+    return {tier:"monthly",models:[{enabled:true,platform:"x",modelId:"y"}]};
+  })});
+  assert.equal(report.sources[0]?.status,"invalid_payload");
+  assert.equal(report.observations.length,0);
+});
