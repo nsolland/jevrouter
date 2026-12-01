@@ -9,7 +9,7 @@ import { discoverClis, discoverDsh, discoverSkills } from "./discovery.js";
 import { JevRouter } from "./router.js";
 import { createProvider } from "./runtime.js";
 import { saveDecision } from "./store.js";
-import type { CapabilityManifest, RouteInput } from "./types.js";
+import type { CapabilityManifest, RouteInput, RouteResult } from "./types.js";
 import { startMcpServer } from "./mcp-server.js";
 import { doctorAgents, resolveHostCommand, setupAgents } from "./agent-setup.js";
 import { parse } from "yaml";
@@ -20,7 +20,8 @@ import { collectComputeMarket, COMPUTE_SCOUT_SOURCES, type ComputeScoutSource } 
 
 import { discoverCapacityLeads, marketCapacityLeads, rankCapacity, omniRouteLeads, extractOmniCatalog } from "./capacity-scout.js";
 import { parseGatewayConfig, SmartGateway, startSmartGateway, type GatewayRoute } from "./smartgateway-server.js";
-import { endpointsFor, executeWithFallback, resolvePrimary } from "./smartgateway-exec.js";
+import { endpointsFor, executeWithFallback, resolvePrimary, executeSelectedMagpie } from "./smartgateway-exec.js";
+import type { MagpieTarget } from "./smartgateway.js";
 
 const root = process.cwd();
 const registry = new CapabilityRegistry(join(root, ".jevrouter", "capabilities"));
@@ -359,6 +360,22 @@ async function gateway(args: string[]): Promise<void> {
     process.exitCode = result.ok ? 0 : 1;
     return;
   }
+  if (subcommand === "magpie-run") {
+    const decisionPath = option(rest, "--decision");
+    const targetsPath = option(rest, "--targets");
+    const request = option(rest, "--request");
+    if (!decisionPath || !targetsPath || !request)
+      throw new Error('gateway magpie-run requires --decision <route-result.json> --targets <targets.json> --request "..."');
+    const decision = JSON.parse(await readFile(decisionPath, "utf8")) as RouteResult;
+    const targets = JSON.parse(await readFile(targetsPath, "utf8")) as Record<string, MagpieTarget>;
+    const result = await executeSelectedMagpie(fetch, decision, targets, {
+      messages: [{ role: "user", content: request }],
+      maxTokens: Number(option(rest, "--max-tokens") ?? 256),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    process.exitCode = result.ok ? 0 : 1;
+    return;
+  }
   if (subcommand === "ledger") {
     const path = option(rest, "--path");
     if (!path) throw new Error("gateway ledger requires --path <ledger.jsonl>");
@@ -369,7 +386,7 @@ async function gateway(args: string[]): Promise<void> {
     console.log(JSON.stringify({ entries: entries.length, ok: entries.filter(e => e.ok).length, failed: entries.filter(e => !e.ok).length, totalCostUsd: +entries.reduce((a, e) => a + e.costUsd, 0).toFixed(8), p50LatencyMs: latencies[Math.floor(latencies.length / 2)] ?? null, byName }, null, 2));
     return;
   }
-  throw new Error("usage: jevrouter gateway serve|run|ledger");
+  throw new Error("usage: jevrouter gateway serve|run|magpie-run|ledger");
 }
 
 function option(args: string[], name: string): string | undefined {
@@ -420,6 +437,7 @@ Commands:
   agent setup [--agent codex|claude|cursor|all] [--provider typesafe|openrouter] [--skip-check] [--with-mcp]
   agent start --agent codex|claude|cursor [--request "..."]  check Jev, install Skill, launch host
   agent doctor [--agent codex|claude|cursor|all] [--live]   configuration check; optional real Jev probe
+  gateway magpie-run --decision <route-result.json> --targets <targets.json> --request "..." [--max-tokens 256]
   compute forecast --snapshot <file.json> [--periods 7] [--counterfactual]  scenario-only network forecast
   compute place --snapshot <file.json> --origin <region> --units <CU> [--period 0] [--allowed eu,no] [--max-latency-ms 80] [--max-unit-price 2]
   compute backtest --snapshot <file.json> --observations <holdout.json> [--periods 7]  compare to observed and naive baseline

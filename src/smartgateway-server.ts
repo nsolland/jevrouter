@@ -16,6 +16,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import type { RouteResult, RouterCandidate } from "./types.js";
+import { freeMarketModels } from "./model-market.js";
 
 export type GatewayRoute = "FREE" | "INCLUDED" | "ECONOMY" | "PERFORMANCE";
 
@@ -33,6 +34,8 @@ export interface GatewayUpstream {
   pricingUsdPerMillion?: [number, number];
   /** Declared quality in [0,1] for selection. */
   quality?: number;
+  /** Dynamic, exact free variants from the existing Speider catalog. */
+  freeMarket?: { provider: "nous" | "openrouter"; evidencePath: string };
 }
 
 export interface GatewayConfig {
@@ -77,7 +80,19 @@ export function parseGatewayConfig(input: unknown): GatewayConfig {
     if (u.apiKeyEnv !== undefined && (typeof u.apiKeyEnv !== "string" || !/^[A-Z][A-Z0-9_]*$/.test(u.apiKeyEnv))) throw new Error(`upstream ${name} apiKeyEnv must be an ENV VAR name`);
     if (u.pricingUsdPerMillion !== undefined && (!Array.isArray(u.pricingUsdPerMillion) || u.pricingUsdPerMillion.length !== 2 || u.pricingUsdPerMillion.some(p => !Number.isFinite(p) || p < 0))) throw new Error(`upstream ${name} pricingUsdPerMillion must be [in, out]`);
     if (u.quality !== undefined && (!Number.isFinite(u.quality) || u.quality < 0 || u.quality > 1)) throw new Error(`upstream ${name} quality must be in [0,1]`);
+    if (u.freeMarket !== undefined) {
+      const g = u.freeMarket;
+      if (!g || !["nous", "openrouter"].includes(g.provider) ||
+          typeof g.evidencePath !== "string" || !g.evidencePath.startsWith("/") ||
+          u.route !== "FREE" || u.maxCostUsd !== 0 || u.model !== "free-market" ||
+          u.pricingUsdPerMillion?.some(p => p !== 0)) throw new Error("invalid free market pool");
+    }
     const url = upstreamUrl(u.baseUrl, name);
+    if (u.freeMarket && u.freeMarket.provider === "nous" &&
+        !/^http:\/\/127\.0\.0\.1:\d+\/v1\/?$/.test(url)) throw new Error("Nous free pool requires existing loopback proxy");
+    if (u.freeMarket && u.freeMarket.provider === "openrouter" &&
+        (url.replace(/\/$/, "") !== "https://openrouter.ai/api/v1" || !u.apiKeyEnv))
+      throw new Error("OpenRouter free pool requires official endpoint and configured credential");
     out[name] = { ...u, baseUrl: url.replace(/\/$/, "") };
   }
   if (!Object.keys(out).length) throw new Error("gateway config needs at least one upstream");
@@ -106,6 +121,11 @@ export class SmartGateway {
   }
 
   names(): string[] { return Object.keys(this.config.upstreams); }
+
+  freeModels(name: string): string[] {
+    const g = this.config.upstreams[name]?.freeMarket;
+    return g ? freeMarketModels(g) : [];
+  }
 
   /** A RouteResult-shaped decision the resolver accepts, one candidate per upstream. */
   decision(selected: string): RouteResult {
@@ -148,11 +168,32 @@ export class SmartGateway {
     const digest = createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 16);
     const base: LedgerEntry = { ts: new Date().toISOString(), name, model: u?.model ?? "?", route: u?.route ?? "ECONOMY", ok: false, status: 0, latencyMs: 0, promptTokens: 0, completionTokens: 0, costUsd: 0, requestDigest: digest };
     if (!u) return { status: 404, payload: { error: `unknown upstream ${name}` }, entry: this.record({ ...base, error: "unknown upstream" }) };
+    let model = u.model;
+    if (u.freeMarket) {
+      const reject = (reason: string, status = 403) => ({
+        status, payload: { error: { message: reason, type: "free_market_guard" } },
+        entry: this.record({ ...base, status, error: reason, latencyMs: Date.now()-started }),
+      });
+      if (typeof body.model !== "string" || !this.freeModels(name).includes(body.model))
+        return reject("model not in fresh exact free catalog");
+      model = body.model;
+      base.model = model;
+      // Free-only text/function calls; do not forward billing-sensitive extensions.
+      const allowed = new Set(["model","messages","max_tokens","max_completion_tokens","temperature","top_p","stop","frequency_penalty","presence_penalty","seed","stream","tools","tool_choice","parallel_tool_calls","response_format","reasoning","reasoning_effort","include_reasoning"]);
+      if (Object.keys(body).some(k=>!allowed.has(k)) || body.stream === true ||
+          !Array.isArray(body.messages) || !body.messages.every(m=>m && typeof m==="object" &&
+            ["system","developer","user","assistant","tool"].includes(m.role) &&
+            (typeof m.content==="string" || m.content===null || m.content===undefined ||
+              Array.isArray(m.content) && m.content.every((part: any)=>part?.type==="text" && typeof part.text==="string")))) return reject("unsupported free-only request",400);
+      if (body.tools !== undefined && (!Array.isArray(body.tools) || !body.tools.every(t=>t?.type==="function")))
+        return reject("only local function tools allowed",400);
+      if (u.apiKeyEnv && !process.env[u.apiKeyEnv]?.trim()) return reject("configured credential unavailable",503);
+    }
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (u.apiKeyEnv) { const key = process.env[u.apiKeyEnv]; if (key?.trim()) headers.authorization = `Bearer ${key.trim()}`; }
     let status = 502; let payload: unknown; let error: string | undefined;
     try {
-      const response = await fetch(`${u.baseUrl}/chat/completions`, { method: "POST", headers, body: JSON.stringify({ ...body, model: u.model }), signal: signal ?? AbortSignal.timeout(120_000) });
+      const response = await fetch(`${u.baseUrl}/chat/completions`, { method: "POST", headers, body: JSON.stringify({ ...body, model }), redirect: "error", signal: signal ?? AbortSignal.timeout(120_000) });
       status = response.status;
       payload = await response.json().catch(() => ({ error: "non-json upstream response" }));
       if (!response.ok) error = `upstream HTTP ${response.status}`;
@@ -200,7 +241,8 @@ export async function startSmartGateway(gateway: SmartGateway, options: { port: 
       if (parts[2] !== "v1") return send(res, 404, { error: "expected /gw/<name>/v1" });
       if (req.method === "GET" && parts[3] === "models") {
         const u = gateway.config.upstreams[name]!;
-        return send(res, 200, { object: "list", data: [{ id: name, object: "model", owned_by: u.route.toLowerCase() }] });
+        const models = u.freeMarket ? gateway.freeModels(name) : [name];
+        return send(res, 200, { object: "list", data: models.map(id=>({ id, object: "model", owned_by: u.route.toLowerCase() })) });
       }
       if (req.method === "POST" && parts[3] === "chat" && parts[4] === "completions") {
         const body = JSON.parse(await readBody(req)) as Record<string, unknown>;
