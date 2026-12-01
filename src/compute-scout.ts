@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { discoverFreeLlmCatalog } from "./freellmapi-catalog.js";
 
 /** Source observations are NOT normalized, deliverable ComputeSnapshot capacity. */
-export const COMPUTE_SCOUT_SOURCES = ["akash", "openrouter", "salad", "vast", "runpod", "lambda", "shadeform", "zerogpu"] as const;
+export const COMPUTE_SCOUT_SOURCES = ["akash", "openrouter", "salad", "vast", "runpod", "lambda", "shadeform", "zerogpu", "freellmapi"] as const;
 export type ComputeScoutSource = typeof COMPUTE_SCOUT_SOURCES[number];
 
 export interface ComputeMarketObservation {
@@ -273,6 +274,19 @@ export async function collectComputeMarket(options: ComputeScoutOptions = {}, de
             }));
           }
         }
+      } else if (source === "freellmapi") {
+        const catalog = await discoverFreeLlmCatalog(transport, new Date(now), timeoutMs);
+        if (catalog.status !== "ok") throw new Error("signed public catalog unavailable or invalid");
+        for (const lead of catalog.leads) {
+          observations.push(record(source, lead.sourceUrl, lead.observedAt, {
+            reference: lead.reference, kind: "model_catalog", region: null, country: null,
+            gpuType: null, availableGpus: null, availability: null, priceUsdPerGpuHour: null,
+            priceUsdPerMillionInputTokens: null, priceUsdPerMillionOutputTokens: null,
+            capacityBasis: "catalog_only", details: { advertised: lead.advertised,
+              authority: "none", upstreamRevision: lead.upstreamRevision, catalogDigest: catalog.digest ?? null },
+          }));
+        }
+        partial = true; // Signed listings do not prove account entitlements or prices.
       } else if (source === "zerogpu") {
         const spaces = options.zeroGpuSpaces ?? [];
         if (!spaces.length) { results.push({ source, status: "configuration_required", records: 0, reason: "provide ZeroGPU Space slugs; not a GPU inventory API" }); continue; }
