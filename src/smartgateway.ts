@@ -1,9 +1,11 @@
+import { marketAllows, type MarketGate } from "./model-market.js";
 import type { RouteResult } from "./types.js";
 
 /** Optional transport descriptor only. No execution, discovery, credentials or fallback. */
 export interface SmartGatewayTarget {
   baseUrl: string;
   model: string;
+  market?: MarketGate;
 }
 export function resolveSmartGatewayTarget(
   result: RouteResult,
@@ -17,6 +19,7 @@ export function resolveSmartGatewayTarget(
       candidate.router.filtered || candidate.router.requires_confirmation) return null;
   const target = targets[selected];
   if (!target || typeof target.model !== "string" || !target.model.trim()) return null;
+  if (target.market && (target.market.reference !== target.model || !marketAllows(target.market))) return null;
   try {
     const url = new URL(target.baseUrl);
     if (url.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(url.hostname) ||

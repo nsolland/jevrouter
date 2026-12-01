@@ -51,3 +51,5 @@ export * from "./intelligence-provider-catalog.js";
 export * from "./smartgateway.js";
 
 export * from "./capacity-scout.js";
+
+export * from "./model-market.js";

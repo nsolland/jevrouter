@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 /** Source observations are NOT normalized, deliverable ComputeSnapshot capacity. */
-export const COMPUTE_SCOUT_SOURCES = ["akash", "openrouter", "salad", "vast", "runpod", "lambda", "shadeform", "zerogpu"] as const;
+export const COMPUTE_SCOUT_SOURCES = ["akash", "openrouter", "nous", "salad", "vast", "runpod", "lambda", "shadeform", "zerogpu"] as const;
 export type ComputeScoutSource = typeof COMPUTE_SCOUT_SOURCES[number];
 
 export interface ComputeMarketObservation {
@@ -135,8 +135,8 @@ export async function collectComputeMarket(options: ComputeScoutOptions = {}, de
             capacityBasis: "provider_total", details: { gpuModelCount: models.length, activeGpus: count(stats.active), pendingGpus: count(stats.pending), totalGpus: count(stats.total), online: bool(provider.isOnline) },
           }));
         }
-      } else if (source === "openrouter") {
-        const url = "https://openrouter.ai/api/v1/models";
+      } else if (source === "openrouter" || source === "nous") {
+        const url = source === "nous" ? "https://inference-api.nousresearch.com/v1/models" : "https://openrouter.ai/api/v1/models";
         for (const model of requiredRows(obj(await fetchJson(url)).data, "OpenRouter models")) {
           const ref = str(model.id);
           if (!ref) continue;
@@ -148,7 +148,7 @@ export async function collectComputeMarket(options: ComputeScoutOptions = {}, de
             availableGpus: null, availability: null, priceUsdPerGpuHour: null,
             priceUsdPerMillionInputTokens: input === null ? null : input * 1_000_000,
             priceUsdPerMillionOutputTokens: output === null ? null : output * 1_000_000,
-            capacityBasis: "catalog_only", details: { contextLength: count(model.context_length), name: str(model.name) },
+            capacityBasis: "catalog_only", details: { contextLength: count(model.context_length), name: str(model.name), expirationDate: str(model.expiration_date), canonicalSlug: str(model.canonical_slug), cacheReadUsdPerMillion: price(p.input_cache_read) === null ? null : price(p.input_cache_read)! * 1_000_000 },
           }));
         }
       } else if (source === "salad") {
