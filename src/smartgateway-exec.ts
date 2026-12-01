@@ -7,16 +7,16 @@
  * for the primary hop, so the existing fail-closed contract (verified, allowed,
  * available, loopback-only, market-gated) governs what may run.
  */
-import { resolveSmartGatewayTarget, type SmartGatewayTarget } from "./smartgateway.js";
+import { resolveSmartGatewayTarget, resolveMagpieTarget, type MagpieTarget, type SmartGatewayTarget } from "./smartgateway.js";
 import type { RouteResult } from "./types.js";
 
 export type Role = "system" | "user" | "assistant";
 export interface TaskMessage { role: Role; content: string; }
 export interface TaskSpec { messages: TaskMessage[]; maxTokens?: number; temperature?: number; }
-export interface GatewayEndpoint { name: string; baseUrl: string; model: string; }
+export interface GatewayEndpoint { name: string; baseUrl: string; model: string; transport?: "magpie"; }
 export interface AttemptResult {
   name: string; ok: boolean; status: number; latencyMs: number;
-  content?: string; promptTokens: number; completionTokens: number; costUsd: number; error?: string;
+  content?: string; promptTokens: number; completionTokens: number; costUsd: number | null; error?: string;
 }
 export interface ExecutionResult { ok: boolean; selected: string | null; fallbackUsed: boolean; attempts: AttemptResult[]; }
 
@@ -39,12 +39,13 @@ export function resolvePrimary(result: RouteResult, targets: Record<string, Smar
 
 async function runEndpoint(fetcher: typeof fetch, endpoint: GatewayEndpoint, task: TaskSpec): Promise<AttemptResult> {
   const started = Date.now();
-  const base: AttemptResult = { name: endpoint.name, ok: false, status: 0, latencyMs: 0, promptTokens: 0, completionTokens: 0, costUsd: 0 };
+  const base: AttemptResult = { name: endpoint.name, ok: false, status: 0, latencyMs: 0, promptTokens: 0, completionTokens: 0, costUsd: endpoint.transport === "magpie" ? null : 0 };
   try {
     const response = await fetcher(`${endpoint.baseUrl}/chat/completions`, {
-      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer smartgateway" },
+      method: "POST", headers: { "content-type": "application/json", authorization: endpoint.transport === "magpie" ? "Bearer magpie" : "Bearer smartgateway" },
       body: JSON.stringify({ model: endpoint.model, messages: task.messages, max_tokens: task.maxTokens ?? 256, temperature: task.temperature ?? 0, stream: false }),
       signal: AbortSignal.timeout(120_000),
+      ...(endpoint.transport === "magpie" ? { redirect: "error" as const } : {}),
     });
     const latencyMs = Date.now() - started;
     const cost = Number(response.headers.get("x-smartgateway-cost-usd") ?? 0);
@@ -52,7 +53,7 @@ async function runEndpoint(fetcher: typeof fetch, endpoint: GatewayEndpoint, tas
     const pt = Number(payload.usage?.prompt_tokens ?? 0), ct = Number(payload.usage?.completion_tokens ?? 0);
     const content = payload.choices?.[0]?.message?.content ?? undefined;
     const ok = response.ok && typeof content === "string" && content.length > 0;
-    return { ...base, ok, status: response.status, latencyMs, content: content ?? undefined, promptTokens: pt, completionTokens: ct, costUsd: Number.isFinite(cost) ? cost : 0, error: ok ? undefined : `HTTP ${response.status}` };
+    return { ...base, ok, status: response.status, latencyMs, content: content ?? undefined, promptTokens: pt, completionTokens: ct, costUsd: endpoint.transport === "magpie" ? null : Number.isFinite(cost) ? cost : 0, error: ok ? undefined : `HTTP ${response.status}` };
   } catch (e) {
     return { ...base, latencyMs: Date.now() - started, error: e instanceof Error ? e.message : String(e) };
   }
@@ -69,4 +70,20 @@ export async function executeWithFallback(fetcher: typeof fetch, endpoints: read
     if (attempt.ok) return { ok: true, selected: attempt.name, fallbackUsed: i > 0, attempts };
   }
   return { ok: false, selected: null, fallbackUsed: attempts.length > 1, attempts };
+}
+
+/** One direct request to the explicitly selected Magpie target. No second
+ * gateway process and no Jev-side retries: Magpie owns its pool and failover.
+ * A transport response is not proof of task acceptance or actual cost. */
+export async function executeSelectedMagpie(
+  fetcher: typeof fetch, result: RouteResult,
+  targets: Readonly<Record<string, MagpieTarget>>, task: TaskSpec,
+): Promise<{ transport: "magpie"; selected: string; model: string; upstreamSelection: "unobserved"; ok: boolean; attempt: AttemptResult }> {
+  const target = resolveMagpieTarget(result, targets);
+  if (!target) throw new Error("Magpie target rejected by route policy");
+  if (task.maxTokens !== undefined && (!Number.isSafeInteger(task.maxTokens) || task.maxTokens < 1))
+    throw new Error("invalid maxTokens");
+  const selected = result.decision.selected!;
+  const attempt = await runEndpoint(fetcher, { ...target, name: selected }, task);
+  return { transport: "magpie", selected, model: target.model, upstreamSelection: "unobserved", ok: attempt.ok, attempt };
 }
