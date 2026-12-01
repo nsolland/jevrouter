@@ -16,5 +16,6 @@ CLAUDE.md
 .review-preserved/
 .test-artifacts/
 .jevrouter/integration-v2.json
+.jevrouter/*.jsonl
 .agents/skills/jevrouter/
 .claude/skills/jevrouter/

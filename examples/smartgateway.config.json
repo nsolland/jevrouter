@@ -1,0 +1,19 @@
+{
+  "schema": "smartgateway.config.v1",
+  "upstreams": {
+    "nous-step": {
+      "baseUrl": "http://127.0.0.1:8645/v1",
+      "model": "stepfun/step-3.7-flash:free",
+      "route": "FREE",
+      "maxCostUsd": 0,
+      "quality": 0.6
+    },
+    "nous-solar": {
+      "baseUrl": "http://127.0.0.1:8645/v1",
+      "model": "upstage/solar-mini4:free",
+      "route": "FREE",
+      "maxCostUsd": 0,
+      "quality": 0.5
+    }
+  }
+}

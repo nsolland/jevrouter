@@ -49,6 +49,8 @@ export * from "./intelligence-zerogpu.js";
 export * from "./intelligence-provider-catalog.js";
 
 export * from "./smartgateway.js";
+export * from "./smartgateway-server.js";
+export * from "./smartgateway-exec.js";
 
 export * from "./capacity-scout.js";
 

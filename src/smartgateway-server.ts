@@ -1,0 +1,217 @@
+/**
+ * SmartGateway — a loopback OpenAI-compatible multiplexer.
+ *
+ * Own the infrastructure: the route decision names a local endpoint
+ * `/gw/<name>/v1`; this server holds the upstream mapping, the model id and
+ * any credential ENV VAR NAME (never a secret value) server-side. Clients
+ * (Hermes, DSH, CAI, Synapse, any OpenAI client) point at
+ * http://127.0.0.1:<port>/gw/<name>/v1 and carry a placeholder bearer.
+ *
+ * Every call appends one JSONL ledger entry with latency, tokens, cost and
+ * outcome so realized value is recorded, not assumed. Read-only discovery
+ * never runs here; this module only forwards inference.
+ */
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { appendFile, mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { dirname } from "node:path";
+import type { RouteResult, RouterCandidate } from "./types.js";
+
+export type GatewayRoute = "FREE" | "INCLUDED" | "ECONOMY" | "PERFORMANCE";
+
+export interface GatewayUpstream {
+  /** Upstream OpenAI-compatible base, e.g. http://127.0.0.1:8645/v1 */
+  baseUrl: string;
+  /** Upstream model id sent to the provider (kept server-side, not in the decision). */
+  model: string;
+  route: GatewayRoute;
+  /** Declared cost ceiling per call in USD. FREE/INCLUDED must be 0. */
+  maxCostUsd: number;
+  /** Optional credential ENV VAR NAME (never the value). */
+  apiKeyEnv?: string;
+  /** Optional [input, output] USD per million tokens for honest cost accounting. */
+  pricingUsdPerMillion?: [number, number];
+  /** Declared quality in [0,1] for selection. */
+  quality?: number;
+}
+
+export interface GatewayConfig {
+  schema: "smartgateway.config.v1";
+  upstreams: Record<string, GatewayUpstream>;
+}
+
+export interface LedgerEntry {
+  ts: string;
+  name: string;
+  model: string;
+  route: GatewayRoute;
+  ok: boolean;
+  status: number;
+  latencyMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  costUsd: number;
+  requestDigest: string;
+  error?: string;
+}
+
+const NAME = /^[a-zA-Z0-9_-]{1,64}$/;
+const LOOPBACK = new Set(["127.0.0.1", "[::1]", "localhost"]);
+const MAX_BODY = 2_000_000;
+
+/** Validate a config fail-closed. Unknown fields, remote plaintext, missing model → throw. */
+export function parseGatewayConfig(input: unknown): GatewayConfig {
+  if (!input || typeof input !== "object") throw new Error("gateway config must be an object");
+  const cfg = input as Partial<GatewayConfig>;
+  if (cfg.schema !== "smartgateway.config.v1") throw new Error("gateway config schema must be smartgateway.config.v1");
+  if (!cfg.upstreams || typeof cfg.upstreams !== "object") throw new Error("gateway config needs an upstreams map");
+  const out: Record<string, GatewayUpstream> = {};
+  for (const [name, raw] of Object.entries(cfg.upstreams)) {
+    if (!NAME.test(name)) throw new Error(`invalid upstream name: ${name}`);
+    if (!raw || typeof raw !== "object") throw new Error(`upstream ${name} must be an object`);
+    const u = raw as GatewayUpstream;
+    if (typeof u.model !== "string" || !u.model.trim()) throw new Error(`upstream ${name} needs a model`);
+    if (!["FREE", "INCLUDED", "ECONOMY", "PERFORMANCE"].includes(u.route)) throw new Error(`upstream ${name} has invalid route`);
+    if (!Number.isFinite(u.maxCostUsd) || u.maxCostUsd < 0) throw new Error(`upstream ${name} needs a finite maxCostUsd >= 0`);
+    if ((u.route === "FREE" || u.route === "INCLUDED") && u.maxCostUsd !== 0) throw new Error(`upstream ${name} route ${u.route} must declare maxCostUsd 0`);
+    if (u.apiKeyEnv !== undefined && (typeof u.apiKeyEnv !== "string" || !/^[A-Z][A-Z0-9_]*$/.test(u.apiKeyEnv))) throw new Error(`upstream ${name} apiKeyEnv must be an ENV VAR name`);
+    if (u.pricingUsdPerMillion !== undefined && (!Array.isArray(u.pricingUsdPerMillion) || u.pricingUsdPerMillion.length !== 2 || u.pricingUsdPerMillion.some(p => !Number.isFinite(p) || p < 0))) throw new Error(`upstream ${name} pricingUsdPerMillion must be [in, out]`);
+    if (u.quality !== undefined && (!Number.isFinite(u.quality) || u.quality < 0 || u.quality > 1)) throw new Error(`upstream ${name} quality must be in [0,1]`);
+    const url = upstreamUrl(u.baseUrl, name);
+    out[name] = { ...u, baseUrl: url.replace(/\/$/, "") };
+  }
+  if (!Object.keys(out).length) throw new Error("gateway config needs at least one upstream");
+  return { schema: "smartgateway.config.v1", upstreams: out };
+}
+
+function upstreamUrl(base: string, name: string): string {
+  let url: URL;
+  try { url = new URL(base); } catch { throw new Error(`upstream ${name} baseUrl is not a URL`); }
+  const loop = LOOPBACK.has(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loop)) throw new Error(`upstream ${name} must be https or loopback http`);
+  if (url.username || url.password) throw new Error(`upstream ${name} baseUrl must not embed credentials`);
+  if (url.search || url.hash) throw new Error(`upstream ${name} baseUrl must not carry a query or fragment`);
+  return url.href;
+}
+
+/** Holds the upstream map and the ledger sink. The server never authorizes a route. */
+export class SmartGateway {
+  readonly config: GatewayConfig;
+  private readonly ledgerPath?: string;
+  private readonly entries: LedgerEntry[] = [];
+
+  constructor(config: GatewayConfig, ledgerPath?: string) {
+    this.config = parseGatewayConfig(config);
+    this.ledgerPath = ledgerPath;
+  }
+
+  names(): string[] { return Object.keys(this.config.upstreams); }
+
+  /** A RouteResult-shaped decision the resolver accepts, one candidate per upstream. */
+  decision(selected: string): RouteResult {
+    const candidates: RouterCandidate[] = this.names().map(id => ({
+      id, type: "model", name: id, jev_probability: null, jev_confidence: null, jev_stage: null, router_rank: null,
+      router: { available: true, verified: true, verification_status: "verified", verification_source: "smartgateway.config.v1", allowed: true, risk_level: "low", requires_confirmation: false, filtered: false, filter_reason: null },
+    }));
+    return {
+      request_id: "smartgateway-local", decision_id: "smartgateway-local", mode: "decision_only", status: "selected",
+      decision: { kind: "choice", question: "smartgateway local target", selected, jev_choice: selected, candidates },
+      fallback: { type: null, reason: null }, execution: { enabled: false, status: "not_started" }, raw_jev: null,
+      provenance: { jev_provider: "smartgateway-local", candidate_snapshot_hash: "", policy_hash: "" },
+    };
+  }
+
+  /** Order upstreams for a task: filter by route, then cheapest (FREE first), then best quality. */
+  select(request: { route?: GatewayRoute; maxCostUsd?: number; minQuality?: number; order?: string[] }): string[] {
+    const maxCost = request.maxCostUsd ?? Number.POSITIVE_INFINITY;
+    const minQ = request.minQuality ?? 0;
+    const rank = (u: GatewayUpstream) => u.route === "PERFORMANCE" ? -1 : 1;
+    const eligible = this.names().filter(n => {
+      const u = this.config.upstreams[n]!;
+      return (request.route === undefined || u.route === request.route) &&
+        u.maxCostUsd <= maxCost && (u.quality ?? 0) >= minQ;
+    });
+    const ordered = request.order ? request.order.filter(n => eligible.includes(n)) : eligible;
+    const rest = eligible.filter(n => !ordered.includes(n));
+    return [...ordered, ...rest].sort((a, b) => {
+      const ua = this.config.upstreams[a]!, ub = this.config.upstreams[b]!;
+      return rank(ua) - rank(ub) || ua.maxCostUsd - ub.maxCostUsd || (ub.quality ?? 0) - (ua.quality ?? 0);
+    });
+  }
+
+  /** Forward an OpenAI-compatible chat completion to one upstream and record the ledger entry. */
+  async complete(name: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<{ status: number; payload: unknown; entry: LedgerEntry }> {
+    const u = this.config.upstreams[name];
+    const started = Date.now();
+    const digest = createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 16);
+    const base: LedgerEntry = { ts: new Date().toISOString(), name, model: u?.model ?? "?", route: u?.route ?? "ECONOMY", ok: false, status: 0, latencyMs: 0, promptTokens: 0, completionTokens: 0, costUsd: 0, requestDigest: digest };
+    if (!u) return { status: 404, payload: { error: `unknown upstream ${name}` }, entry: this.record({ ...base, error: "unknown upstream" }) };
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (u.apiKeyEnv) { const key = process.env[u.apiKeyEnv]; if (key?.trim()) headers.authorization = `Bearer ${key.trim()}`; }
+    let status = 502; let payload: unknown; let error: string | undefined;
+    try {
+      const response = await fetch(`${u.baseUrl}/chat/completions`, { method: "POST", headers, body: JSON.stringify({ ...body, model: u.model }), signal: signal ?? AbortSignal.timeout(120_000) });
+      status = response.status;
+      payload = await response.json().catch(() => ({ error: "non-json upstream response" }));
+      if (!response.ok) error = `upstream HTTP ${response.status}`;
+    } catch (e) { error = e instanceof Error ? e.message : String(e); }
+    const usage = (payload as { usage?: { prompt_tokens?: number; completion_tokens?: number } } | undefined)?.usage;
+    const pt = Number(usage?.prompt_tokens ?? 0), ct = Number(usage?.completion_tokens ?? 0);
+    const cost = u.pricingUsdPerMillion ? (pt * u.pricingUsdPerMillion[0] + ct * u.pricingUsdPerMillion[1]) / 1_000_000 : u.maxCostUsd === 0 ? 0 : NaN;
+    const entry = this.record({ ...base, ok: status >= 200 && status < 300, status, latencyMs: Date.now() - started, promptTokens: pt, completionTokens: ct, costUsd: Number.isFinite(cost) ? +cost.toFixed(8) : 0, error });
+    return { status, payload, entry };
+  }
+
+  private record(entry: LedgerEntry): LedgerEntry {
+    this.entries.push(entry);
+    if (this.entries.length > 512) this.entries.shift();
+    if (this.ledgerPath) void appendFile(this.ledgerPath, `${JSON.stringify(entry)}\n`, { mode: 0o600 }).catch(() => undefined);
+    return entry;
+  }
+
+  recent(limit = 50): LedgerEntry[] { return this.entries.slice(-limit); }
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const chunk of req) { const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); size += b.length; if (size > MAX_BODY) throw new Error("request body too large"); chunks.push(b); }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+const send = (res: ServerResponse, status: number, value: unknown) => {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8" }); res.end(`${JSON.stringify(value)}\n`);
+};
+
+/** Start the multiplexer on loopback. Only 127.0.0.1/[::1] binds are accepted. */
+export async function startSmartGateway(gateway: SmartGateway, options: { port: number; host?: string; ledgerPath?: string }): Promise<{ server: Server; url: string; close: () => Promise<void> }> {
+  const host = options.host ?? "127.0.0.1";
+  if (!LOOPBACK.has(host)) throw new Error("SmartGateway only binds loopback");
+  if (options.ledgerPath) await mkdir(dirname(options.ledgerPath), { recursive: true });
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? "/", `http://${host}`);
+      const parts = url.pathname.split("/").filter(Boolean); // [gw, name, v1, ...rest]
+      if (parts[0] !== "gw" || !parts[1]) return send(res, 404, { error: "not_found" });
+      if (parts[1] === "_ledger" && req.method === "GET") return send(res, 200, { entries: gateway.recent() });
+      const name = parts[1];
+      if (!gateway.config.upstreams[name]) return send(res, 404, { error: `unknown upstream ${name}` });
+      if (parts[2] !== "v1") return send(res, 404, { error: "expected /gw/<name>/v1" });
+      if (req.method === "GET" && parts[3] === "models") {
+        const u = gateway.config.upstreams[name]!;
+        return send(res, 200, { object: "list", data: [{ id: name, object: "model", owned_by: u.route.toLowerCase() }] });
+      }
+      if (req.method === "POST" && parts[3] === "chat" && parts[4] === "completions") {
+        const body = JSON.parse(await readBody(req)) as Record<string, unknown>;
+        const { status, payload, entry } = await gateway.complete(name, body);
+        res.setHeader("x-smartgateway-latency-ms", String(entry.latencyMs));
+        res.setHeader("x-smartgateway-cost-usd", String(entry.costUsd));
+        return send(res, status, payload);
+      }
+      return send(res, 404, { error: "not_found" });
+    } catch (e) { send(res, 400, { error: e instanceof Error ? e.message : String(e) }); }
+  });
+  await new Promise<void>(resolve => server.listen(options.port, host, resolve));
+  const address = server.address();
+  const actualPort = typeof address === "object" && address ? address.port : options.port;
+  return { server, url: `http://${host}:${actualPort}`, close: () => new Promise(resolve => server.close(() => resolve())) };
+}

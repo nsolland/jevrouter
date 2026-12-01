@@ -19,6 +19,8 @@ import { compareComputeAttraction, evaluateComputeForecast, forecastComputeNetwo
 import { collectComputeMarket, COMPUTE_SCOUT_SOURCES, type ComputeScoutSource } from "./compute-scout.js";
 
 import { discoverCapacityLeads, marketCapacityLeads, rankCapacity, omniRouteLeads, extractOmniCatalog } from "./capacity-scout.js";
+import { parseGatewayConfig, SmartGateway, startSmartGateway, type GatewayRoute } from "./smartgateway-server.js";
+import { endpointsFor, executeWithFallback, resolvePrimary } from "./smartgateway-exec.js";
 
 const root = process.cwd();
 const registry = new CapabilityRegistry(join(root, ".jevrouter", "capabilities"));
@@ -36,6 +38,7 @@ async function main(): Promise<void> {
     if (command === "serve-mcp") return await serveMcp(rest);
     if (command === "agent") return await agent(rest);
     if (command === "compute") return await compute(rest);
+    if (command === "gateway") return await gateway(rest);
     printHelp();
   } catch (error) {
     console.error(`jevrouter: ${error instanceof Error ? error.message : String(error)}`);
@@ -318,6 +321,55 @@ async function agent(args: string[]): Promise<void> {
       child.once("exit", code => resolve(code ?? 1));
     });
   }
+}
+
+async function gateway(args: string[]): Promise<void> {
+  const [subcommand, ...rest] = args;
+  if (subcommand === "serve") {
+    const configPath = option(rest, "--config");
+    if (!configPath) throw new Error("gateway serve requires --config <file.json>");
+    const config = parseGatewayConfig(JSON.parse(await readFile(configPath, "utf8")));
+    const ledger = option(rest, "--ledger");
+    const gateway = new SmartGateway(config, ledger);
+    const port = Number(option(rest, "--port") ?? 8797);
+    const { url } = await startSmartGateway(gateway, { port, ledgerPath: ledger });
+    console.log(JSON.stringify({ listening: url, endpoints: Object.fromEntries(gateway.names().map(n => [n, `${url}/gw/${n}/v1`])), routes: Object.fromEntries(gateway.names().map(n => [n, gateway.config.upstreams[n]!.route])) }, null, 2));
+    return;
+  }
+  if (subcommand === "run") {
+    const configPath = option(rest, "--config");
+    const base = option(rest, "--base");
+    const request = option(rest, "--request");
+    if (!configPath || !base || !request) throw new Error('gateway run requires --config <file.json> --base <url> --request "..."');
+    const gateway = new SmartGateway(parseGatewayConfig(JSON.parse(await readFile(configPath, "utf8"))));
+    const route = option(rest, "--route") as GatewayRoute | undefined;
+    const maxCostUsd = option(rest, "--max-cost") === undefined ? undefined : Number(option(rest, "--max-cost"));
+    const minQuality = option(rest, "--min-quality") === undefined ? undefined : Number(option(rest, "--min-quality"));
+    const order = option(rest, "--order")?.split(",").filter(Boolean);
+    const selection = gateway.select({ route, maxCostUsd, minQuality, order });
+    if (!selection.length) throw new Error("no eligible endpoint for the request");
+    const origin = new URL(base).origin;
+    const targets = Object.fromEntries(selection.map(n => [n, { baseUrl: `${origin}/gw/${n}/v1`, model: n }]));
+    const resolved = resolvePrimary(gateway.decision(selection[0]!), targets);
+    if (!resolved) throw new Error("primary endpoint rejected by resolveSmartGatewayTarget");
+    const endpoints = selection.map(n => endpointsFor(base, n));
+    const task = { messages: [{ role: "user" as const, content: request }], maxTokens: Number(option(rest, "--max-tokens") ?? 256), temperature: Number(option(rest, "--temperature") ?? 0) };
+    const result = await executeWithFallback(fetch, endpoints, task);
+    console.log(JSON.stringify({ selection, resolvedPrimary: resolved.model, ...result, content: result.attempts.find(a => a.ok)?.content }, null, 2));
+    process.exitCode = result.ok ? 0 : 1;
+    return;
+  }
+  if (subcommand === "ledger") {
+    const path = option(rest, "--path");
+    if (!path) throw new Error("gateway ledger requires --path <ledger.jsonl>");
+    const entries = (await readFile(path, "utf8")).split("\n").filter(Boolean).map(line => JSON.parse(line) as { ok: boolean; costUsd: number; name: string; latencyMs: number });
+    const byName: Record<string, number> = {};
+    for (const e of entries) byName[e.name] = (byName[e.name] ?? 0) + 1;
+    const latencies = entries.map(e => e.latencyMs).sort((a, b) => a - b);
+    console.log(JSON.stringify({ entries: entries.length, ok: entries.filter(e => e.ok).length, failed: entries.filter(e => !e.ok).length, totalCostUsd: +entries.reduce((a, e) => a + e.costUsd, 0).toFixed(8), p50LatencyMs: latencies[Math.floor(latencies.length / 2)] ?? null, byName }, null, 2));
+    return;
+  }
+  throw new Error("usage: jevrouter gateway serve|run|ledger");
 }
 
 function option(args: string[], name: string): string | undefined {
