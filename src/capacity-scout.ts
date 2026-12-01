@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { discoverFreeLlmCatalog } from "./freellmapi-catalog.js";
 import type { ComputeMarketSnapshot } from "./compute-scout.js";
 
 export const discoverySources = {
@@ -44,7 +45,9 @@ export async function discoverCapacityLeads(fetcher: typeof fetch = fetch, now =
       return {source,status:"ok" as const,records:leads.length,leads};
     } catch { return {source,status:"unavailable" as const,records:0,leads:[]}; }
   }));
-  return {observedAt,sources:results.map(({leads,...status})=>status),leads:results.flatMap(r=>r.leads)};
+  const freeLlm = await discoverFreeLlmCatalog(fetcher, now);
+  const {leads: freeLlmLeads, ...freeLlmStatus} = freeLlm;
+  return {observedAt,sources:[...results.map(({leads,...status})=>status),freeLlmStatus],leads:[...results.flatMap(r=>r.leads),...freeLlmLeads]};
 }
 export function marketCapacityLeads(snapshot: ComputeMarketSnapshot): CapacityLead[] {
   const digest = createHash("sha256").update(JSON.stringify({now:snapshot.observedAt,results:snapshot.sources,observations:snapshot.observations})).digest("hex");
