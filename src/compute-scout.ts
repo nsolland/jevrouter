@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { discoverFreeLlmCatalog } from "./freellmapi-catalog.js";
+import { MARKET_MAP_URL, MARKET_MAP_IMPORTED_AT, marketMapLeads } from "./inference-market-map.js";
 
 /** Source observations are NOT normalized, deliverable ComputeSnapshot capacity. */
-export const COMPUTE_SCOUT_SOURCES = ["akash", "openrouter", "salad", "vast", "runpod", "lambda", "shadeform", "zerogpu", "freellmapi"] as const;
+export const COMPUTE_SCOUT_SOURCES = ["akash", "openrouter", "salad", "vast", "runpod", "lambda", "shadeform", "zerogpu", "freellmapi", "inference_market_map", "models_dev", "deepinfra", "zerogpu_ai"] as const;
 export type ComputeScoutSource = typeof COMPUTE_SCOUT_SOURCES[number];
 
 export interface ComputeMarketObservation {
@@ -10,7 +11,7 @@ export interface ComputeMarketObservation {
   sourceUrl: string;
   observedAt: string;
   reference: string;
-  kind: "gpu_capacity" | "gpu_offer" | "gpu_class" | "model_catalog" | "space_endpoint";
+  kind: "gpu_capacity" | "gpu_offer" | "gpu_class" | "model_catalog" | "space_endpoint" | "supplier_lead";
   region: string | null;
   country: string | null;
   gpuType: string | null;
@@ -274,6 +275,60 @@ export async function collectComputeMarket(options: ComputeScoutOptions = {}, de
             }));
           }
         }
+      } else if (source === "inference_market_map" || source === "models_dev") {
+        const url = source === "inference_market_map" ? MARKET_MAP_URL : "https://models.dev/api.json";
+        const discoveredAt = source === "inference_market_map" ? MARKET_MAP_IMPORTED_AT : now;
+        const leads: { reference: string; details: ComputeMarketObservation["details"] }[] = [];
+        if (source === "inference_market_map") {
+          for (const lead of marketMapLeads()) leads.push({ reference: lead.name, details: {
+            category: lead.category, directAdapter: lead.directAdapter, note: lead.note,
+            provenance: "manual_dated_map", authority: "none",
+          } });
+        } else {
+          const payload = await fetchJson(url);
+          if (!isObject(payload) || !Object.keys(payload).length) throw new Error("models.dev provider catalog missing");
+          for (const [id, item] of Object.entries(payload)) {
+            const provider = obj(item);
+            if (str(provider.id) !== id || !str(provider.name) || !isObject(provider.models)) continue;
+            leads.push({ reference: id, details: { name: str(provider.name),
+              modelCount: Object.keys(provider.models).length, provenance: "third_party_catalog", authority: "none" } });
+          }
+          if (!leads.length) throw new Error("models.dev provider catalog invalid");
+        }
+        for (const lead of leads) observations.push(record(source, url, discoveredAt, {
+          ...lead, kind: "supplier_lead", region: null, country: null, gpuType: null,
+          availableGpus: null, availability: null, priceUsdPerGpuHour: null,
+          priceUsdPerMillionInputTokens: null, priceUsdPerMillionOutputTokens: null, capacityBasis: "catalog_only",
+        }));
+        partial = true;
+      } else if (source === "deepinfra" || source === "zerogpu_ai") {
+        const url = source === "deepinfra" ? "https://api.deepinfra.com/v1/openai/models" : "https://api.zerogpu.ai/v1/models";
+        const seen = new Set<string>();
+        for (const model of requiredRows(obj(await fetchJson(url)).data, source + " models")) {
+          const ref = str(model.id);
+          if (!ref || seen.has(ref)) continue;
+          seen.add(ref);
+          const metadata = obj(model.metadata);
+          // Only accept explicitly denominated token rates. No inference from bare numeric fields.
+          const tokenRate = (modalities: unknown, kind: string): number | null => {
+            const rows = arr(modalities).filter(x => obj(x).type === "text").flatMap(x => arr(obj(x).pricing)).map(obj)
+              .filter(x => x.type === kind && x.unit === "token");
+            if (rows.length !== 1) return null;
+            const value = rows[0]!.cost_usd;
+            const rate = typeof value === "number" || (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value)) ? price(value) : null;
+            return rate !== null && Number.isFinite(rate * 1_000_000) ? rate * 1_000_000 : null;
+          };
+          observations.push(record(source, url, now, {
+            reference: ref, kind: "model_catalog", region: null, country: null, gpuType: null,
+            availableGpus: null, availability: null, priceUsdPerGpuHour: null,
+            priceUsdPerMillionInputTokens: source === "zerogpu_ai" ? tokenRate(model.input_modalities, "prompt") : null,
+            priceUsdPerMillionOutputTokens: source === "zerogpu_ai" ? tokenRate(model.output_modalities, "completion") : null,
+            capacityBasis: "catalog_only", details: { name: str(model.name) ?? ref,
+              contextLength: source === "deepinfra" ? count(metadata.context_length) : null,
+              advertisedReady: source === "zerogpu_ai" ? bool(model.is_ready) : null, authority: "none" },
+          }));
+        }
+        partial = true;
       } else if (source === "freellmapi") {
         const catalog = await discoverFreeLlmCatalog(transport, new Date(now), timeoutMs);
         if (catalog.status !== "ok") throw new Error("signed public catalog unavailable or invalid");

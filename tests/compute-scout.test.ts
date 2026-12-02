@@ -160,3 +160,47 @@ test("FreeLLMAPI is an explicit source and unsigned catalogs add no capacity", a
   assert.equal(report.sources[0]?.status,"invalid_payload");
   assert.equal(report.observations.length,0);
 });
+
+test("market map imports 120 unique leads in ten categories without inventing capacity", async () => {
+  const report = await collectComputeMarket({sources:["inference_market_map"]}, {now,fetch:stub(()=>{throw Error("unexpected network call")})});
+  assert.equal(report.sources[0]?.status,"partial");
+  assert.equal(report.observations.length,120);
+  assert.equal(new Set(report.observations.map(o=>o.reference)).size,120);
+  assert.equal(new Set(report.observations.map(o=>o.details.category)).size,10);
+  for (const o of report.observations) {
+    assert.equal(o.kind,"supplier_lead"); assert.equal(o.availableGpus,null);
+    assert.equal(o.availability,null); assert.equal(o.priceUsdPerMillionInputTokens,null);
+    assert.equal(o.priceUsdPerMillionOutputTokens,null); assert.equal(o.priceUsdPerGpuHour,null);
+    assert.equal(o.details.authority,"none");
+  }
+  assert.equal(report.observations.find(o=>o.reference==="ZeroGPU")?.details.directAdapter,"zerogpu_ai");
+  assert.equal(report.observations.find(o=>o.reference==="Hugging Face")?.details.directAdapter,null);
+});
+
+test("models.dev discovers new provider identities, never follows catalog URLs", async () => {
+  const report = await collectComputeMarket({sources:["models_dev"]},{now,fetch:stub(url=>{
+    assert.equal(url,"https://models.dev/api.json");
+    return {newprovider:{id:"newprovider",name:"New provider",api:"https://untrusted.example",models:{demo:{}}},bad:{id:"other",name:"Bad",models:{}}};
+  })});
+  assert.equal(report.observations.length,1);
+  assert.equal(report.observations[0]?.kind,"supplier_lead");
+  assert.equal(report.observations[0]?.details.modelCount,1);
+  assert.equal(report.observations[0]?.availability,null);
+  assert.ok(!JSON.stringify(report).includes("untrusted.example"));
+  const bad=await collectComputeMarket({sources:["models_dev"]},{now,fetch:stub(()=>({error:"no data"}))});
+  assert.equal(bad.sources[0]?.status,"invalid_payload");
+});
+
+test("direct catalogs separate ZeroGPU company from Spaces and only use explicit per-token rates", async () => {
+  const report=await collectComputeMarket({sources:["deepinfra","zerogpu_ai"]},{now,fetch:stub(url=>{
+    if(url==="https://api.deepinfra.com/v1/openai/models")return {data:[{id:"model-a",metadata:{context_length:4096,pricing:{input_tokens:0.1}}},{id:"model-a"}]};
+    assert.equal(url,"https://api.zerogpu.ai/v1/models");
+    return {data:[{id:"model-b",is_ready:true,input_modalities:[{type:"text",pricing:[{type:"prompt",unit:"token",cost_usd:"0.0000003"}]}],output_modalities:[{type:"text",pricing:[{type:"completion",unit:"request",cost_usd:"0.01"}]}]}]};
+  })});
+  assert.equal(report.observations.length,2);
+  assert.equal(report.observations[0]?.priceUsdPerMillionInputTokens,null);
+  assert.equal(report.observations[1]?.priceUsdPerMillionInputTokens,0.3);
+  assert.equal(report.observations[1]?.priceUsdPerMillionOutputTokens,null);
+  assert.equal(report.observations[1]?.availability,null);
+  assert.equal(report.observations[1]?.details.advertisedReady,true);
+});
