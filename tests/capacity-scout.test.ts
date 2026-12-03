@@ -29,7 +29,7 @@ assert.deepEqual(extractOmniCatalog({revision:'a'.repeat(40),curatedAt:'2026-11-
 import {marketCapacityLeads} from '../src/capacity-scout.js';
 import {collectComputeMarket} from '../src/compute-scout.js';
 test('catalog suppliers and Space endpoints never turn into GPU capacity leads',async()=>{
-  const snapshot=await collectComputeMarket({sources:['inference_market_map','zerogpu'],zeroGpuSpaces:['demo/space']},{now,fetch:async()=>new Response(JSON.stringify({runtime:{hardware:'zero-a10g'}}))});
+  const snapshot=await collectComputeMarket({sources:['inference_market_map','zerogpu'],zeroGpuSpaces:['demo/space']},{now:()=>now,fetch:async()=>new Response(JSON.stringify({runtime:{hardware:'zero-a10g'}}))});
   const leads=marketCapacityLeads(snapshot);
   assert.equal(leads.length,121);
   assert.ok(leads.every(x=>x.kind==='other' && x.advertised==='unknown' && x.authority==='none'));
