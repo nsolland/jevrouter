@@ -9,7 +9,7 @@ import { discoverClis, discoverDsh, discoverSkills } from "./discovery.js";
 import { JevRouter } from "./router.js";
 import { createProvider } from "./runtime.js";
 import { saveDecision } from "./store.js";
-import type { CapabilityManifest, RouteInput } from "./types.js";
+import type { CapabilityManifest, RouteInput, RouteResult } from "./types.js";
 import { startMcpServer } from "./mcp-server.js";
 import { doctorAgents, resolveHostCommand, setupAgents } from "./agent-setup.js";
 import { parse } from "yaml";
@@ -17,6 +17,11 @@ import { probeJev, runPlanRequest, runRouteRequest } from "./route-command.js";
 import { ensureAgentCredentials } from "./credentials.js";
 import { compareComputeAttraction, evaluateComputeForecast, forecastComputeNetwork, planComputePlacement, type ComputeSnapshot, type ObservedComputePeriod } from "./compute-intelligence.js";
 import { collectComputeMarket, COMPUTE_SCOUT_SOURCES, type ComputeScoutSource } from "./compute-scout.js";
+
+import { discoverCapacityLeads, marketCapacityLeads, rankCapacity, omniRouteLeads, extractOmniCatalog } from "./capacity-scout.js";
+import { parseGatewayConfig, SmartGateway, startSmartGateway, type GatewayRoute } from "./smartgateway-server.js";
+import { endpointsFor, executeWithFallback, resolvePrimary, executeSelectedMagpie } from "./smartgateway-exec.js";
+import type { MagpieTarget } from "./smartgateway.js";
 
 const root = process.cwd();
 const registry = new CapabilityRegistry(join(root, ".jevrouter", "capabilities"));
@@ -34,6 +39,7 @@ async function main(): Promise<void> {
     if (command === "serve-mcp") return await serveMcp(rest);
     if (command === "agent") return await agent(rest);
     if (command === "compute") return await compute(rest);
+    if (command === "gateway") return await gateway(rest);
     printHelp();
   } catch (error) {
     console.error(`jevrouter: ${error instanceof Error ? error.message : String(error)}`);
@@ -44,8 +50,30 @@ async function main(): Promise<void> {
 async function compute(args: string[]): Promise<void> {
   const [subcommand, ...rest] = args;
   if (subcommand === "scout") return await computeScout(rest);
+  if (subcommand === "capacity-discover") {
+    const report = await discoverCapacityLeads();
+    const file = option(rest, "--snapshot");
+    const market = file ? marketCapacityLeads(JSON.parse(await readFile(file,"utf8"))) : [];
+    const ledger = option(rest,"--omniroute-ledger");
+    const revision = option(rest,"--omniroute-revision");
+    if (Boolean(ledger) !== Boolean(revision)) throw new Error("ledger and revision must be supplied together");
+    const upstream = ledger && revision ? omniRouteLeads(JSON.parse(await readFile(ledger,"utf8")),revision) : [];
+    const catalog = option(rest,"--omniroute-catalog");
+    const catalogLeads = catalog ? extractOmniCatalog(JSON.parse(await readFile(catalog,"utf8"))) : [];
+    const payload = JSON.stringify({...report,market,upstream,catalogLeads,authority:"none"},null,2);
+    const out = option(rest,"--out");
+    if(out) await writeFile(out,payload+"\n",{flag:"wx",mode:0o600}); else console.log(payload);
+    return;
+  }
+  if (subcommand === "capacity-rank") {
+    const file = option(rest,"--input");
+    if(!file) throw new Error("--input required");
+    const input = JSON.parse(await readFile(file,"utf8"));
+    console.log(JSON.stringify({authority:"decision_only",candidates:rankCapacity(input.capacity,input.request)},null,2));
+    return;
+  }
   if (subcommand !== "forecast" && subcommand !== "place" && subcommand !== "backtest") {
-    throw new Error("usage: jevrouter compute scout|forecast|place|backtest");
+    throw new Error("usage: jevrouter compute scout|capacity-discover|capacity-rank|forecast|place|backtest");
   }
   const path = option(rest, "--snapshot");
   if (!path) throw new Error("--snapshot is required");
@@ -296,6 +324,71 @@ async function agent(args: string[]): Promise<void> {
   }
 }
 
+async function gateway(args: string[]): Promise<void> {
+  const [subcommand, ...rest] = args;
+  if (subcommand === "serve") {
+    const configPath = option(rest, "--config");
+    if (!configPath) throw new Error("gateway serve requires --config <file.json>");
+    const config = parseGatewayConfig(JSON.parse(await readFile(configPath, "utf8")));
+    const ledger = option(rest, "--ledger");
+    const gateway = new SmartGateway(config, ledger);
+    const port = Number(option(rest, "--port") ?? 8797);
+    const { url } = await startSmartGateway(gateway, { port, ledgerPath: ledger });
+    console.log(JSON.stringify({ listening: url, endpoints: Object.fromEntries(gateway.names().map(n => [n, `${url}/gw/${n}/v1`])), routes: Object.fromEntries(gateway.names().map(n => [n, gateway.config.upstreams[n]!.route])) }, null, 2));
+    return;
+  }
+  if (subcommand === "run") {
+    const configPath = option(rest, "--config");
+    const base = option(rest, "--base");
+    const request = option(rest, "--request");
+    if (!configPath || !base || !request) throw new Error('gateway run requires --config <file.json> --base <url> --request "..."');
+    const gateway = new SmartGateway(parseGatewayConfig(JSON.parse(await readFile(configPath, "utf8"))));
+    const route = option(rest, "--route") as GatewayRoute | undefined;
+    const maxCostUsd = option(rest, "--max-cost") === undefined ? undefined : Number(option(rest, "--max-cost"));
+    const minQuality = option(rest, "--min-quality") === undefined ? undefined : Number(option(rest, "--min-quality"));
+    const order = option(rest, "--order")?.split(",").filter(Boolean);
+    const selection = gateway.select({ route, maxCostUsd, minQuality, order });
+    if (!selection.length) throw new Error("no eligible endpoint for the request");
+    const origin = new URL(base).origin;
+    const targets = Object.fromEntries(selection.map(n => [n, { baseUrl: `${origin}/gw/${n}/v1`, model: n }]));
+    const resolved = resolvePrimary(gateway.decision(selection[0]!), targets);
+    if (!resolved) throw new Error("primary endpoint rejected by resolveSmartGatewayTarget");
+    const endpoints = selection.map(n => endpointsFor(base, n));
+    const task = { messages: [{ role: "user" as const, content: request }], maxTokens: Number(option(rest, "--max-tokens") ?? 256), temperature: Number(option(rest, "--temperature") ?? 0) };
+    const result = await executeWithFallback(fetch, endpoints, task);
+    console.log(JSON.stringify({ selection, resolvedPrimary: resolved.model, ...result, content: result.attempts.find(a => a.ok)?.content }, null, 2));
+    process.exitCode = result.ok ? 0 : 1;
+    return;
+  }
+  if (subcommand === "magpie-run") {
+    const decisionPath = option(rest, "--decision");
+    const targetsPath = option(rest, "--targets");
+    const request = option(rest, "--request");
+    if (!decisionPath || !targetsPath || !request)
+      throw new Error('gateway magpie-run requires --decision <route-result.json> --targets <targets.json> --request "..."');
+    const decision = JSON.parse(await readFile(decisionPath, "utf8")) as RouteResult;
+    const targets = JSON.parse(await readFile(targetsPath, "utf8")) as Record<string, MagpieTarget>;
+    const result = await executeSelectedMagpie(fetch, decision, targets, {
+      messages: [{ role: "user", content: request }],
+      maxTokens: Number(option(rest, "--max-tokens") ?? 256),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    process.exitCode = result.ok ? 0 : 1;
+    return;
+  }
+  if (subcommand === "ledger") {
+    const path = option(rest, "--path");
+    if (!path) throw new Error("gateway ledger requires --path <ledger.jsonl>");
+    const entries = (await readFile(path, "utf8")).split("\n").filter(Boolean).map(line => JSON.parse(line) as { ok: boolean; costUsd: number; name: string; latencyMs: number });
+    const byName: Record<string, number> = {};
+    for (const e of entries) byName[e.name] = (byName[e.name] ?? 0) + 1;
+    const latencies = entries.map(e => e.latencyMs).sort((a, b) => a - b);
+    console.log(JSON.stringify({ entries: entries.length, ok: entries.filter(e => e.ok).length, failed: entries.filter(e => !e.ok).length, totalCostUsd: +entries.reduce((a, e) => a + e.costUsd, 0).toFixed(8), p50LatencyMs: latencies[Math.floor(latencies.length / 2)] ?? null, byName }, null, 2));
+    return;
+  }
+  throw new Error("usage: jevrouter gateway serve|run|magpie-run|ledger");
+}
+
 function option(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
   if (index < 0) return undefined;
@@ -344,10 +437,11 @@ Commands:
   agent setup [--agent codex|claude|cursor|all] [--provider typesafe|openrouter] [--skip-check] [--with-mcp]
   agent start --agent codex|claude|cursor [--request "..."]  check Jev, install Skill, launch host
   agent doctor [--agent codex|claude|cursor|all] [--live]   configuration check; optional real Jev probe
+  gateway magpie-run --decision <route-result.json> --targets <targets.json> --request "..." [--max-tokens 256]
   compute forecast --snapshot <file.json> [--periods 7] [--counterfactual]  scenario-only network forecast
   compute place --snapshot <file.json> --origin <region> --units <CU> [--period 0] [--allowed eu,no] [--max-latency-ms 80] [--max-unit-price 2]
   compute backtest --snapshot <file.json> --observations <holdout.json> [--periods 7]  compare to observed and naive baseline
-  compute scout [--sources akash,openrouter,freellmapi,inference_market_map,models_dev,deepinfra,zerogpu_ai|all] [--out <new-file.json>] [--timeout-ms 15000]
+  compute scout [--sources akash,openrouter,nous,freellmapi,inference_market_map,models_dev,deepinfra,zerogpu_ai|all] [--out <new-file.json>] [--timeout-ms 15000]
        [--salad-org <org>] [--salad-gpu-classes <id,id>] [--salad-countries <us,ca>] [--zero-spaces owner/space]
 
 Environment:

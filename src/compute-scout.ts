@@ -3,7 +3,7 @@ import { discoverFreeLlmCatalog } from "./freellmapi-catalog.js";
 import { MARKET_MAP_URL, MARKET_MAP_IMPORTED_AT, marketMapLeads } from "./inference-market-map.js";
 
 /** Source observations are NOT normalized, deliverable ComputeSnapshot capacity. */
-export const COMPUTE_SCOUT_SOURCES = ["akash", "openrouter", "salad", "vast", "runpod", "lambda", "shadeform", "zerogpu", "freellmapi", "inference_market_map", "models_dev", "deepinfra", "zerogpu_ai"] as const;
+export const COMPUTE_SCOUT_SOURCES = ["akash", "openrouter", "nous", "salad", "vast", "runpod", "lambda", "shadeform", "zerogpu", "freellmapi", "inference_market_map", "models_dev", "deepinfra", "zerogpu_ai"] as const;
 export type ComputeScoutSource = typeof COMPUTE_SCOUT_SOURCES[number];
 
 export interface ComputeMarketObservation {
@@ -137,9 +137,9 @@ export async function collectComputeMarket(options: ComputeScoutOptions = {}, de
             capacityBasis: "provider_total", details: { gpuModelCount: models.length, activeGpus: count(stats.active), pendingGpus: count(stats.pending), totalGpus: count(stats.total), online: bool(provider.isOnline) },
           }));
         }
-      } else if (source === "openrouter") {
-        const url = "https://openrouter.ai/api/v1/models";
-        for (const model of requiredRows(obj(await fetchJson(url)).data, "OpenRouter models")) {
+      } else if (source === "openrouter" || source === "nous") {
+        const url = source === "nous" ? "https://inference-api.nousresearch.com/v1/models" : "https://openrouter.ai/api/v1/models";
+        for (const model of requiredRows(obj(await fetchJson(url)).data, `${source} models`)) {
           const ref = str(model.id);
           if (!ref) continue;
           const p = obj(model.pricing);
@@ -150,7 +150,7 @@ export async function collectComputeMarket(options: ComputeScoutOptions = {}, de
             availableGpus: null, availability: null, priceUsdPerGpuHour: null,
             priceUsdPerMillionInputTokens: input === null ? null : input * 1_000_000,
             priceUsdPerMillionOutputTokens: output === null ? null : output * 1_000_000,
-            capacityBasis: "catalog_only", details: { contextLength: count(model.context_length), name: str(model.name) },
+            capacityBasis: "catalog_only", details: { contextLength: count(model.context_length), name: str(model.name), expirationDate: str(model.expiration_date), canonicalSlug: str(model.canonical_slug), cacheReadUsdPerMillion: price(p.input_cache_read) === null ? null : price(p.input_cache_read)! * 1_000_000 },
           }));
         }
       } else if (source === "salad") {

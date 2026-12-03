@@ -204,3 +204,19 @@ test("direct catalogs separate ZeroGPU company from Spaces and only use explicit
   assert.equal(report.observations[1]?.availability,null);
   assert.equal(report.observations[1]?.details.advertisedReady,true);
 });
+
+
+test("integration preserves every public source and adds Nous catalog without capacity claims", async () => {
+  assert.equal(COMPUTE_SCOUT_SOURCES.length, 14);
+  assert.equal(new Set(COMPUTE_SCOUT_SOURCES).size, 14);
+  const report = await collectComputeMarket({sources:["nous"]},{now,fetch:stub(url=>{
+    assert.equal(url,"https://inference-api.nousresearch.com/v1/models");
+    return {data:[{id:"example/model",pricing:{prompt:"0",completion:"0"}}]};
+  })});
+  assert.equal(report.observations.length,1);
+  const o=report.observations[0]!;
+  assert.equal(o.source,"nous");
+  assert.equal(o.capacityBasis,"catalog_only");
+  assert.equal(o.availableGpus,null);
+  assert.equal(o.availability,null);
+});
