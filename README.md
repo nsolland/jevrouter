@@ -66,6 +66,10 @@ node dist/cli.js compute scout --sources all --salad-org YOUR_ORG --salad-gpu-cl
 
 **Important:** Raw marketplace listings are intentionally separate from `ComputeSnapshot`. GPU offers, provider-wide Akash counts, model token prices, Salad overlapping capacity tiers, and Lambda regional availability booleans cannot safely be equated with calibrated effective compute capacity or unserved demand. Convert to normalized workload-specific CU only after benchmarks, latency/accessibility checks, and independent demand measurements.
 
+### SmartGateway (experimental)
+
+The loopback OpenAI-compatible gateway supports explicitly configured upstreams, bounded selection, fallback and local usage receipts. See [SmartGateway setup and limits](docs/smartgateway.md). Catalog observations are not execution authorization or proof of free quota.
+
 ### Task-first model selection (experimental, analysis only)
 
 Compute Scout's marketplace prices alone do **not** identify the right model for a task. The exported `recommendModelsForTask` requires independent, labelled, task-class-specific acceptance benchmarks and fully loaded cost per attempt. It first enforces quality, region, deployment and latency requirements, then ranks qualifying candidates by estimated cost per accepted task. Sparse, missing or incompatible benchmarks produce `abstain`. This is advice, not execution authority.

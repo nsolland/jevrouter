@@ -1,0 +1,124 @@
+{
+  "schema": "model-market-handoff.v1",
+  "period": "2026-11-26/2026-12-01",
+  "status": "historical_chat_observations_not_live_or_authorized",
+  "sources": {
+    "nous": "https://portal.nousresearch.com/models",
+    "nous_api": "https://inference-api.nousresearch.com/v1/models",
+    "openrouter": "https://openrouter.ai/api/v1/models",
+    "discounts": "https://openrouter.ai/collections/discounted-models",
+    "deepseek": "https://api-docs.deepseek.com/quick_start/pricing/"
+  },
+  "pricesUsdPerMillion": [
+    {
+      "provider": "nous",
+      "model": "tencent/hy4-flash:free",
+      "previous": [
+        0,
+        0
+      ],
+      "current": null,
+      "observed": "2026-12-01",
+      "note": "Removed from catalog; earlier reported HTTP 404; paid sibling is not free fallback."
+    },
+    {
+      "provider": "nous",
+      "model": "tencent/hy4-flash",
+      "current": [
+        0.07,
+        0.28
+      ]
+    },
+    {
+      "provider": "nous",
+      "model": "stepfun/step-3.7-flash:free",
+      "current": [
+        0,
+        0
+      ]
+    },
+    {
+      "provider": "nous",
+      "model": "upstage/solar-mini4:free",
+      "current": [
+        0,
+        0
+      ]
+    },
+    {
+      "provider": "nous",
+      "model": "upstage/solar-mini-4-5",
+      "previous": [
+        0.1,
+        0.4
+      ],
+      "current": [
+        0.01,
+        0.04
+      ]
+    },
+    {
+      "provider": "nous",
+      "model": "DeepSeek V4.1 Flash 1017",
+      "current": [
+        0.03,
+        0.12
+      ]
+    },
+    {
+      "provider": "openrouter",
+      "model": "DeepSeek V4.1 Flash",
+      "current": [
+        0.0507,
+        0.2028
+      ],
+      "note": "Historical observation, exact variant must be verified."
+    },
+    {
+      "provider": "openrouter",
+      "model": "Ling 3.0 Flash",
+      "current": [
+        0.021,
+        0.063
+      ]
+    },
+    {
+      "provider": "openrouter",
+      "model": "Ling 3.1 Flash",
+      "current": [
+        0.075,
+        0.225
+      ]
+    },
+    {
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "offPeak": [
+        0.15,
+        0.6
+      ],
+      "peak": [
+        0.3,
+        1.2
+      ],
+      "cacheHit": [
+        0.003,
+        0.006
+      ]
+    }
+  ],
+  "constraints": [
+    "Published price is not account availability, quota, or authorization.",
+    "Prefer qualified own subscriptions, then qualified free capacity, then lowest measured cost per accepted task including retries, tools, caching and latency.",
+    "No paid fallback without existing budget/authority; no training on customer data without consent; exclude Contributor variants by default.",
+    "Unknown promotion expiry is not perpetual; refresh and reject stale or missing evidence.",
+    "Use immutable model versions in evaluations, not latest aliases.",
+    "No verified comparable task success/latency/error-rate measurements from these monitoring reports.",
+    "Ignore catalog count noise; detect exact model removal, price/quota/terms change."
+  ],
+  "historicalExternalMeasurements": [
+    "Solar Mini 4.5 reported Design Arena code win share 36.9% on Nov 30; not Hermes task success.",
+    "Reported throughput fluctuated for Qwen3.8 27B and GPT-OSS-120B; no stable task latency inference.",
+    "JevRouter ten-task tool-choice benchmark not end-to-end completion evidence."
+  ]
+}
