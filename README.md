@@ -1,3 +1,19 @@
+## Start here
+
+Choose between models, tools and agents using typed routing decisions. This is the rrglab fork of JevRouter. Requires Git and Node.js 20+. Try the offline demo before configuring a paid provider.
+
+```sh
+git clone https://github.com/rrglab/jevrouter.git
+cd jevrouter
+npm ci
+npm test
+npm run dev -- route --provider demo --request "Find original sources" --candidates '[{"name":"search_web","description":"Find sources"},{"name":"summarize","description":"Summarize sources"}]'
+```
+
+The demo returns a labelled decision-only JSON result; no API key is needed. It may return no_decision when confidence is below policy thresholds, rather than choosing an unsafe fallback. Live calls require a supported provider key and explicit authorization. The upstream installation examples below install upstream code, not this fork.
+
+**Using an AI agent?** Give it the [agent instructions](AGENTS.md).
+
 <div align="center">
 
 <img src="docs/assets/jev-api-router-comparison.png" alt="JevRouter — Jev supplies the decision model, JevRouter supplies the agent integration" width="720" />

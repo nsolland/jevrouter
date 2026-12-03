@@ -1,3 +1,27 @@
+# Agent instructions — jevrouter
+
+Choose between models, tools and agents using typed routing decisions. This is the rrglab fork of JevRouter. Requires Git and Node.js 20+. Try the offline demo before configuring a paid provider.
+
+## Install and verify
+
+```sh
+git clone https://github.com/rrglab/jevrouter.git
+cd jevrouter
+npm ci
+npm test
+npm run dev -- route --provider demo --request "Find original sources" --candidates '[{"name":"search_web","description":"Find sources"},{"name":"summarize","description":"Summarize sources"}]'
+```
+
+The demo returns a labelled decision-only JSON result; no API key is needed. It may return no_decision when confidence is below policy thresholds, rather than choosing an unsafe fallback. Live calls require a supported provider key and explicit authorization. The upstream installation examples below install upstream code, not this fork.
+
+## Execution rules
+
+- Read README.md and the supplied example before changing inputs.
+- Report the actual command, exit status, observed output and any skips or errors. Do not claim a result you have not observed.
+- Use an isolated working directory; never expose credentials or private inputs. Ask before enabling external effects or paid services.
+
+## Existing project rules
+
 # AGENTS.md — JevRouter
 
 ## GLOBAL HARD RULE — NO GITHUB ACTIONS / NO GITHUB CI (2026-11-01)
