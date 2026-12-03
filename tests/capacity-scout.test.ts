@@ -25,3 +25,12 @@ const row={provider:'a',modelId:'good',tos:'ok',freeType:'recurring-daily'};
 const rows=[row,{...row,modelId:'retired',freeType:'discontinued'},{...row,modelId:'gated',gates:['card']},{...row,modelId:'train',trainsOnPrompts:true},{...row,modelId:'risky',tos:'avoid'},{...row,provider:'b'}];
 assert.deepEqual(extractOmniCatalog({revision:'a'.repeat(40),curatedAt:'2026-11-27',rows,providerTerms:{b:'avoid'}}).map(x=>x.reference),['a/good']);
 });
+
+import {marketCapacityLeads} from '../src/capacity-scout.js';
+import {collectComputeMarket} from '../src/compute-scout.js';
+test('catalog suppliers and Space endpoints never turn into GPU capacity leads',async()=>{
+  const snapshot=await collectComputeMarket({sources:['inference_market_map','zerogpu'],zeroGpuSpaces:['demo/space']},{now,fetch:async()=>new Response(JSON.stringify({runtime:{hardware:'zero-a10g'}}))});
+  const leads=marketCapacityLeads(snapshot);
+  assert.equal(leads.length,121);
+  assert.ok(leads.every(x=>x.kind==='other' && x.advertised==='unknown' && x.authority==='none'));
+});

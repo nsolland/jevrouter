@@ -53,9 +53,11 @@ export function marketCapacityLeads(snapshot: ComputeMarketSnapshot): CapacityLe
   const digest = createHash("sha256").update(JSON.stringify({now:snapshot.observedAt,results:snapshot.sources,observations:snapshot.observations})).digest("hex");
   if (snapshot.kind !== "market_observations_not_calibrated_capacity" || snapshot.mode !== "read_only" || snapshot.digest !== digest) throw new Error("invalid market snapshot");
   return snapshot.observations.map(o => {
-    const prices = o.kind === "model_catalog" ? [o.priceUsdPerMillionInputTokens,o.priceUsdPerMillionOutputTokens] : [o.priceUsdPerGpuHour];
-    const advertised = prices.every(p=>p === 0) ? "zero_price" : prices.some(p=>typeof p==="number" && p>0) ? "paid" : "unknown";
-    return {source:o.source,reference:o.reference,sourceUrl:o.sourceUrl,observedAt:o.observedAt,kind:o.kind==="model_catalog"?"model":"gpu",advertised,status:"discovered",authority:"none"};
+    const kind = o.kind === "model_catalog" ? "model" :
+      o.kind === "gpu_capacity" || o.kind === "gpu_offer" || o.kind === "gpu_class" ? "gpu" : "other";
+    const prices = kind === "model" ? [o.priceUsdPerMillionInputTokens,o.priceUsdPerMillionOutputTokens] : kind === "gpu" ? [o.priceUsdPerGpuHour] : [];
+    const advertised = prices.length > 0 && prices.every(p=>p === 0) ? "zero_price" : prices.some(p=>typeof p==="number" && p>0) ? "paid" : "unknown";
+    return {source:o.source,reference:o.reference,sourceUrl:o.sourceUrl,observedAt:o.observedAt,kind,advertised,status:"discovered",authority:"none"};
   });
 }
 
