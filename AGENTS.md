@@ -1,6 +1,6 @@
 # Agent instructions — jevrouter
 
-Choose between models, tools and agents using typed routing decisions. This is the rrglab fork of JevRouter. Requires Git and Node.js 20+. Try the offline demo before configuring a paid provider.
+Choose between models, tools and agents using typed routing decisions. This is the rrglab fork of JevRouter. Requires Git and Node.js 20+. Start with the [clean rrglab source release](https://github.com/rrglab/jevrouter/releases/tag/source-v0.1.0-r1) and the offline demo below. The separately labelled upstream commands do not verify this fork.
 
 ## Install and verify
 
