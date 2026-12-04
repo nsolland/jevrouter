@@ -30,7 +30,7 @@ The demo returns a labelled decision-only JSON result; no API key is needed. Thi
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[Website](https://www.jevrouter.co/) · [Offline start](#start-here) · [Upstream quickstart](#upstream-quickstart) · [Benchmark](#benchmark) · [Cookbook](docs/cookbook/README.md) · [Documentation](#documentation) · [中文](#中文介绍)
+[Website](https://www.jevrouter.co/) · [Offline start](#start-here) · [Upstream quickstart](#quickstart) · [Benchmark](#benchmark) · [Cookbook](docs/cookbook/README.md) · [Documentation](#documentation) · [中文](#中文介绍)
 
 </div>
 
@@ -122,7 +122,7 @@ First-5 tool-call prediction on 10 Toolathlon tasks (real tool inventories from 
 
 Batch mode with beam sequence selection (`--sequence beam`) lifts position-wise hits 28% → 36% at **zero extra provider calls**. The same decompose+thread configuration scores 44% hits / 69% overlap on MCP-Atlas. This experiment measures ordered routing decisions, not end-to-end task completion; method and per-task data in [issue #2](https://github.com/BillionsBobby/JevRouter/issues/2), strategies in [PR #9](https://github.com/BillionsBobby/JevRouter/pull/9).
 
-## Upstream quickstart
+## Quickstart
 
 The commands in this section install or run the upstream project, not rrglab’s fork. For rrglab verification use the [offline start](#start-here); use live checks or installation only when explicitly authorized.
 
