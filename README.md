@@ -51,7 +51,7 @@ The key contract is simple: **Jev owns the decision probabilities; JevRouter own
 
 ## Solland regional compute intelligence (experimental)
 
-An offline, source-labelled network model estimates recursive compute demand (`R_S = bpc`), regional capacity attraction (`eta`), economic attraction (`mu`), constrained cross-region allocation, unmet demand and price-aware placement candidates. This follows the two distinct feedback mechanisms in the [canonical Solland's Paradox research candidate](https://github.com/nsolland/research-factory/blob/main/docs/sollands-paradox.md); Jevons is a possible amplifier, **not** the definition. No provider calls, orders or external execution occur. The included inputs are **synthetic**, not live market evidence; elasticities remain hypotheses until independently measured.
+An offline, source-labelled network model estimates recursive compute demand (`R_S = bpc`), regional capacity attraction (`eta`), economic attraction (`mu`), constrained cross-region allocation, unmet demand and price-aware placement candidates. This follows the two distinct feedback mechanisms in the [Solland's Paradox research framing](AGENTS.md); Jevons is a possible amplifier, **not** the definition. No provider calls, orders or external execution occur. The included inputs are **synthetic**, not live market evidence; elasticities remain hypotheses until independently measured.
 
 ```bash
 npm run dev -- compute forecast --snapshot examples/compute-scenario.json --periods 7 --counterfactual
