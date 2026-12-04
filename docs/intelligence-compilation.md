@@ -82,11 +82,11 @@ ZeroGPU documents POST https://api.zerogpu.ai/v1/systemone as a native typed dec
 
 Example: `const provider = createZeroGpuCompilationDecisionProvider({apiKey: process.env.ZGPU_API_KEY ?? ""}); const choice = await requestSequentialJevChoice(plan,"base",["inspect","hold"],provider);`
 
-This is remote decision inference, not edge/offline execution. The older 403 response from GET /v1/models does not by itself establish whether POST /v1/systemone accepts the key. A live authenticated decision is still unverified. Locally on Acer at 91af93d, `npm run typecheck` and `npm test` passed (238/238, 0 failed), with mock HTTP transport for the ZeroGPU tests.
+This is remote decision inference, not edge/offline execution. The older 403 response from GET /v1/models does not by itself establish whether POST /v1/systemone accepts the key. A live authenticated decision is still unverified. On a local test host at 91af93d, `npm run typecheck` and `npm test` passed (238/238, 0 failed), with mock HTTP transport for the ZeroGPU tests.
 
-## Reproducible local CPU latency benchmark (Acer)
+## Reproducible local CPU latency benchmark (local)
 
-Run `npm run build && node scripts/benchmark-intelligence.mjs 5000` (Node 22). Benchmark measures pure compiled lookup, sequential candidate filtering, and a **mocked** Jev adapter. It does not invoke ZeroGPU or a real Jev decision model. Recorded on Acer (2026-11-19), 5000 samples each:
+Run `npm run build && node scripts/benchmark-intelligence.mjs 5000` (Node 22). Benchmark measures pure compiled lookup, sequential candidate filtering, and a **mocked** Jev adapter. It does not invoke ZeroGPU or a real Jev decision model. Recorded on a local test host (2026-11-19), 5000 samples each:
 
 | Path | p50 (ms) | p95 (ms) | p99 (ms) |
 |---|---:|---:|---:|
@@ -96,13 +96,13 @@ Run `npm run build && node scripts/benchmark-intelligence.mjs 5000` (Node 22). B
 
 `npm run typecheck`: PASS; `npm test`: 238/238 PASS. CPU-level timings can change with host load, JIT, GC and hardware. No physical edge latency, live d1.1 inference or safety claim is established. No systemone command exists in the installed Hermes ZeroGPU lean CLI; its earlier working `llama-3.1-8b-instruct-fast` chat call is a distinct endpoint.
 
-## Actual small learned CPU policy prototype (Acer, experimental)
+## Actual small learned CPU policy prototype (local, experimental)
 
 Added `scripts/train_compact_student.py` (offline scikit-learn MLP training), `scripts/compact_student_runtime.py` (dependency-free portable Python inference) and `scripts/test_compact_student.py` (two integrity and no-decision tests). The student is a 5-feature → 16 ReLU → 3-action model, trained from a **synthetic rule-based teacher**, not Jev, real flight logs or ZeroGPU. An offline trained policy is only advisory; Jev remains the separate final decision model in the architecture, and safety-critical control must remain external.
 
-Reproducible Acer command: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 python3 scripts/train_compact_student.py --epochs 60 --train-count 4500 --test-count 1500 --artifact /tmp/intcomp-student-v1.json`.
+Reproducible local command: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 python3 scripts/train_compact_student.py --epochs 60 --train-count 4500 --test-count 1500 --artifact /tmp/intcomp-student-v1.json`.
 
-Observed at SHA `6fe989507bf81af65ea4bd124515b7145421b839`: 2/2 Python tests, 238/238 Node tests and TypeScript typecheck all passed. Learned portable artifact: 3,396 bytes, digest `8da1a6bb8f714e9d0fef27ee5d440f4fca961b86c201826e9085177a634333f9`. Training had 2,936 in-scope synthetic observations and a separate 992-observation in-scope synthetic holdout: raw accuracy 90.73%; selective accuracy among 749 accepted decisions 97.60%; selective coverage 75.50%. Another 500-observation timing probe showed p50 0.0833 ms, p95 0.1133 ms, p99 0.2041 ms in pure Python CPU. Do not equate these numbers with Jev inference latency, autonomous safety, calibration, flight hardware performance, or generalization. Training reached 60 maximum iterations before full convergence; accuracy and latency are benchmark observations only. The earlier PyTorch attempt failed under Acer resource pressure with bus error; CPU sklearn training completed.
+Observed at SHA `6fe989507bf81af65ea4bd124515b7145421b839`: 2/2 Python tests, 238/238 Node tests and TypeScript typecheck all passed. Learned portable artifact: 3,396 bytes, digest `8da1a6bb8f714e9d0fef27ee5d440f4fca961b86c201826e9085177a634333f9`. Training had 2,936 in-scope synthetic observations and a separate 992-observation in-scope synthetic holdout: raw accuracy 90.73%; selective accuracy among 749 accepted decisions 97.60%; selective coverage 75.50%. Another 500-observation timing probe showed p50 0.0833 ms, p95 0.1133 ms, p99 0.2041 ms in pure Python CPU. Do not equate these numbers with Jev inference latency, autonomous safety, calibration, flight hardware performance, or generalization. Training reached 60 maximum iterations before full convergence; accuracy and latency are benchmark observations only. The earlier PyTorch attempt failed under local resource pressure with bus error; CPU sklearn training completed.
 
 The exported artifact is local under `/tmp`, **not shipped with repository and not deployed**. For production evaluation, use independent real-world episode-grouped holdouts, OOD checks, a domain safety mechanism, power/thermal profiling and physical hardware-in-loop tests. No real-world physical model or local Jev weights were available in this run.
 
@@ -126,9 +126,9 @@ also triggers `no_decision`.
 
 The identical model JSON was copied to a separate Mac worker and loaded with
 stdlib-only Python code without numpy, scikit-learn, training libraries or
-network inference. SHA-256 matched. On Acer at commit `d3beaf0`: 6/6 compact
+network inference. SHA-256 matched. On a local test host at commit `d3beaf0`: 6/6 compact
 student Python tests, 238/238 Node tests and TypeScript typecheck passed.
-The original Acer working branch was restored.
+The original working branch was restored.
 
 Reproduce with:
 ```sh
@@ -199,7 +199,7 @@ python3 scripts/compare_zerogpu_d11_student.py --live --limit 12
 evaluated. A missing permitted environment credential prevents any
 request rather than searching other secret files.
 
-**Measured on Acer at SHA `8857840`:** local-only mode processed all
+**Measured on a local test host at SHA `8857840`:** local-only mode processed all
 12 cases; the student matched 9/12 toy teacher labels (abstaining on
 three additional cases). The six original student tests and five new
 comparison tests passed, as did `npm run typecheck` and 238/238 Node
@@ -218,8 +218,8 @@ endpoint's results for ZeroGPU d1.1.
 
 **Latest verified status: `PROVIDER_ACCESS_BLOCKED`**. The previous
 missing-shell-environment diagnosis was resolved: `ZGPU_API_KEY` is already
-available in Acer's systemd user environment and was independently checked
-to match the existing Hermes secret-store value **without displaying it**.
+available in the local service environment and was independently checked
+to match the configured credential value **without displaying it**.
 Using that approved runtime path, a single `POST /v1/systemone` request
 with Bearer authentication returned **HTTP 403**. A second, single
 request using the officially supported `x-api-key` method also returned
@@ -230,7 +230,7 @@ The source-backed JSON record is
 The bounded, redacted one-shot diagnostic is
 `scripts/diagnose_zerogpu_d11.py`.
 
-On Acer, the supported direct comparison entry point is now:
+In the test environment, the supported direct comparison entry point is now:
 
 ```sh
 # Uses the already-provisioned systemd user environment.
@@ -248,7 +248,7 @@ configured account/project or an appropriately authorized credential.
 HTTP 403 does not by itself establish whether the rejection is due to
 model entitlement, account/project policy or another provider-side rule.
 
-On Acer, the new diagnostic unit tests 4/4, comparison unit tests 5/5,
+On a local test host, the diagnostic unit tests 4/4, comparison unit tests 5/5,
 compact student tests 6/6, Node tests 238/238, TypeScript typecheck and
 shell syntax check all passed. The original repository working branch
 was restored. **No d1.1 vs student accuracy/latency claim is justified.**
@@ -283,7 +283,7 @@ const decisionModel = createDecisionProvider({
 const response = await decisionModel.decide(typedRequest);
 ```
 
-Tests on Acer at `7f23b530070a4c685bdec5e223a6c7f9abd56a37`:
+Local tests at `7f23b530070a4c685bdec5e223a6c7f9abd56a37`:
 `npm run build` PASS, `npm run typecheck` PASS,
 `npm test` **242/242 PASS**, 7/7 focused provider tests PASS.
 The original working branch was restored.

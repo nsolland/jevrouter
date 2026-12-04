@@ -1,7 +1,7 @@
 {
   "schema": "jev.intelligence-compilation.salad-cpu-evidence.v1",
   "date_utc": "2026-11-19",
-  "source_pr": "https://github.com/nsolland/jevrouter/pull/21",
+  "source_pr": "https://github.com/rrglab/jevrouter/pull/21",
   "source_commit": "ad707119b025f4cdd717d9cb369a40c668ae7606",
   "provider": "Salad Container Engine",
   "organization": "valoresearch",

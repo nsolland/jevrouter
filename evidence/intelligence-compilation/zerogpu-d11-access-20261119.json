@@ -1,7 +1,7 @@
 {
   "schema": "jev.intelligence-compilation.zerogpu-access-diagnostic.v1",
   "date": "2026-11-19",
-  "source": "Acer systemd user service environment",
+  "source": "local service environment",
   "target": "POST https://api.zerogpu.ai/v1/systemone",
   "model": "d1.1",
   "credential": {
