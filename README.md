@@ -7,10 +7,10 @@ git clone https://github.com/rrglab/jevrouter.git
 cd jevrouter
 npm ci
 npm test
-npm run dev -- route --provider demo --request "Find original sources" --candidates '[{"name":"search_web","description":"Find sources"},{"name":"summarize","description":"Summarize sources"}]'
+node dist/cli.js route --provider demo --request "Find original sources" --candidates '[{"name":"search_web","description":"Find original sources"},{"name":"summarize","description":"Condense notes into a short brief"}]'
 ```
 
-The demo returns a labelled decision-only JSON result; no API key is needed. It may return no_decision when confidence is below policy thresholds, rather than choosing an unsafe fallback. Live calls require a supported provider key and explicit authorization. The upstream installation examples below install upstream code, not this fork.
+The demo returns a labelled decision-only JSON result; no API key is needed. This example returns `status: selected` for `search_web` without executing it. Inputs below the confidence threshold return `no_decision` (exit 2), rather than choosing an unsafe fallback. Live calls require a supported provider key and explicit authorization. The upstream installation examples below install upstream code, not this fork.
 
 **Using an AI agent?** Give it the [agent instructions](AGENTS.md).
 
