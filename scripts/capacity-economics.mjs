@@ -20,7 +20,7 @@ function optionalNonnegative(value, field) {
 
 /**
  * Input: monthlyAcceptedTasks, tokensPerAttempt, api {usdPerMillionTokens,
- * acceptanceRate, latencyMs?}, reserved {gpuCount, usdPerGpuHour,
+ * acceptanceRate, latencyMs?, maxMonthlyAttempts?}, reserved {gpuCount, usdPerGpuHour,
  * billableHours, measuredTokensPerSecondPerGpu, utilization, acceptanceRate,
  * operatingUsd?, latencyMs?}, minAcceptanceRate?, maxLatencyMs?.
  * Throughput must come from workload-matched benchmarks, not GPU marketing specs.
@@ -34,7 +34,13 @@ export function compareCapacityEconomics(input) {
   const tokens = positive(input.tokensPerAttempt, 'tokensPerAttempt');
   const ar = probability(api.acceptanceRate, 'api.acceptanceRate');
   const gr = probability(reserved.acceptanceRate, 'reserved.acceptanceRate');
-  const price = positive(api.usdPerMillionTokens, 'api.usdPerMillionTokens');
+  const price = api.usdPerMillionTokens === 0 ? 0 : positive(api.usdPerMillionTokens, 'api.usdPerMillionTokens');
+  const attemptLimit = api.maxMonthlyAttempts;
+  if (attemptLimit !== undefined && (!Number.isSafeInteger(attemptLimit) || attemptLimit < 0))
+    throw new TypeError('api.maxMonthlyAttempts must be a nonnegative safe integer');
+  const requiredApiAttempts = Math.ceil(tasks / ar);
+  // Zero price is not evidence of sufficient quota. The caller supplies an applicable cap.
+  const apiCapacityQualified = attemptLimit === undefined ? price > 0 : requiredApiAttempts <= attemptLimit;
   const gpus = positive(reserved.gpuCount, 'reserved.gpuCount');
   const gpuHourly = positive(reserved.usdPerGpuHour, 'reserved.usdPerGpuHour');
   const hours = positive(reserved.billableHours, 'reserved.billableHours');
@@ -46,7 +52,7 @@ export function compareCapacityEconomics(input) {
   const deadline = input.maxLatencyMs === undefined ? Infinity : positive(input.maxLatencyMs, 'maxLatencyMs');
   const apiLatency = api.latencyMs === undefined ? Infinity : positive(api.latencyMs, 'api.latencyMs');
   const gpuLatency = reserved.latencyMs === undefined ? Infinity : positive(reserved.latencyMs, 'reserved.latencyMs');
-  const apiQualified = ar >= minQuality && apiLatency <= deadline;
+  const apiQualified = ar >= minQuality && apiLatency <= deadline && apiCapacityQualified;
   const gpuQualified = gr >= minQuality && gpuLatency <= deadline;
   const apiCost = tasks * tokens / ar / 1e6 * price;
   const gpuCost = gpus * gpuHourly * hours + ops;
@@ -54,7 +60,9 @@ export function compareCapacityEconomics(input) {
   const requiredGpuTokens = tasks * tokens / gr;
   const capacityQualified = gpuCapacity >= requiredGpuTokens;
   const options = [
-    {name:'api', qualified:apiQualified, costUsd:apiCost, costPerAcceptedTaskUsd:apiCost/tasks},
+    {name:'api', qualified:apiQualified, costUsd:apiCost, costPerAcceptedTaskUsd:apiCost/tasks,
+      requiredAttempts:requiredApiAttempts, maxMonthlyAttempts:attemptLimit ?? null,
+      capacityReason:apiCapacityQualified?null:attemptLimit === undefined?'missing_api_attempt_cap':'api_attempt_cap_exceeded'},
     {name:'reserved', qualified:gpuQualified && capacityQualified, costUsd:gpuCost, costPerAcceptedTaskUsd:gpuCost/tasks,
       capacityTokens:gpuCapacity, requiredTokens:requiredGpuTokens}
   ];

@@ -29,3 +29,37 @@ test('reject failed supplier',()=>{const {snapshot,workload}=scenario();snapshot
 test('reject unconfirmed availability',()=>{const {snapshot,workload}=scenario();snapshot.observations[1].availability=null;snapshot.digest=redigest(snapshot);assert.equal(compareScoutWorkload(snapshot,workload).reason,'gpu_inventory_not_confirmed')});
 test('reject missing throughput evidence',()=>{const {snapshot,workload}=scenario();delete workload.reserved.throughputEvidenceId;assert.equal(compareScoutWorkload(snapshot,workload).reason,'missing_outcome_or_throughput_evidence')});
 test('reject insufficient sample',()=>{const {snapshot,workload}=scenario();workload.sampleSize=29;assert.equal(compareScoutWorkload(snapshot,workload).reason,'missing_independent_workload_benchmark')});
+
+function zeroPriceScenario() {
+ const {snapshot,workload}=scenario();
+ Object.assign(snapshot.observations[0],{priceUsdPerMillionInputTokens:0,priceUsdPerMillionOutputTokens:0});
+ snapshot.digest=redigest(snapshot);
+ return {snapshot,workload};
+}
+test('zero price without an explicit workload cap does not qualify as capacity',()=>{
+ const {snapshot,workload}=zeroPriceScenario(); const r=compareScoutWorkload(snapshot,workload);
+ assert.equal(r.options[0].costUsd,0); assert.equal(r.options[0].qualified,false);
+ assert.equal(r.options[0].capacityReason,'missing_api_attempt_cap'); assert.equal(r.recommended,'reserved');
+});
+test('zero price qualifies only when the cap covers attempts including retries',()=>{
+ const {snapshot,workload}=zeroPriceScenario(); workload.api.maxMonthlyAttempts=1052;
+ let r=compareScoutWorkload(snapshot,workload);
+ assert.equal(r.options[0].requiredAttempts,1053);
+ assert.equal(r.options[0].capacityReason,'api_attempt_cap_exceeded'); assert.equal(r.recommended,'reserved');
+ workload.api.maxMonthlyAttempts=1053;
+ r=compareScoutWorkload(snapshot,workload);
+ assert.equal(r.options[0].qualified,true); assert.equal(r.recommended,'api');
+ assert.equal(r.options[0].costPerAcceptedTaskUsd,0); assert.equal(r.authority,'analysis_only');
+});
+test('declared free input does not hide a paid output rate',()=>{
+ const {snapshot,workload}=zeroPriceScenario(); snapshot.observations[0].priceUsdPerMillionOutputTokens=3;
+ snapshot.digest=redigest(snapshot); const r=compareScoutWorkload(snapshot,workload);
+ assert.equal(r.recommended,'api'); assert.ok(Math.abs(r.options[0].costUsd-1000/.95*200*3/1e6)<1e-10);
+});
+test('missing and negative prices are not treated as free',()=>{
+ const {snapshot,workload}=zeroPriceScenario();
+ for (const invalid of [undefined,-1]) {
+  snapshot.observations[0].priceUsdPerMillionInputTokens=invalid; snapshot.digest=redigest(snapshot);
+  assert.equal(compareScoutWorkload(snapshot,workload).reason,'missing_valid_supplier_prices');
+ }
+});
