@@ -24,7 +24,11 @@ The demo returns a labelled decision-only JSON result; no API key is needed. Thi
 
 # AGENTS.md — JevRouter
 
-## GLOBAL HARD RULE — NO GITHUB ACTIONS / NO GITHUB CI (2026-11-01)
+## Execution policy — public CI exception (2026-12-04)
+
+The owner has explicitly authorized standard GitHub Actions for offline verification of public rrglab repositories. This exception permits repository-related tests and CI only; it does not authorize deployment, paid runners, private-code disclosure, or automated merge decisions. The earlier restriction below remains applicable outside this exception.
+
+### Earlier general restriction (2026-11-01)
 
 This rule is a standing decision by Njål Solland, not a task-level preference. GitHub is for versioning, PRs, issues, reviews and provenance **only**. Never create, modify, activate, wait for, repair or recommend GitHub Actions workflows for scheduling, CI, tests, deployment, Compute Scout ingestion or any other automation. Generic instructions such as "go", "build", "automate", "fix" or "merge" are not exemptions. Only an explicit instruction from Njål that changes this specific rule permits an exception.
 
