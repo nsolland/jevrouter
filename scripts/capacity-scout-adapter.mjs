@@ -30,8 +30,9 @@ export function compareScoutWorkload(snapshot, workload) {
   if (![prompt,output].every(x=>typeof x === 'number' && Number.isFinite(x) && x >= 0) || prompt + output <= 0)
     return abstain('missing_token_mix');
   const pIn = api.priceUsdPerMillionInputTokens, pOut = api.priceUsdPerMillionOutputTokens;
-  if (![pIn,pOut,gpu.priceUsdPerGpuHour].every(x=>typeof x==='number' && Number.isFinite(x) && x > 0))
-    return abstain('missing_nonzero_supplier_prices');
+  if (![pIn,pOut].every(x=>typeof x==='number' && Number.isFinite(x) && x >= 0) ||
+      typeof gpu.priceUsdPerGpuHour !== 'number' || !Number.isFinite(gpu.priceUsdPerGpuHour) || gpu.priceUsdPerGpuHour <= 0)
+    return abstain('missing_valid_supplier_prices');
   if (!workload.api || !workload.reserved || !workload.reserved.throughputEvidenceId || !workload.api.outcomeEvidenceId || !workload.reserved.outcomeEvidenceId)
     return abstain('missing_outcome_or_throughput_evidence');
   try {
@@ -41,7 +42,8 @@ export function compareScoutWorkload(snapshot, workload) {
       minAcceptanceRate:workload.minAcceptanceRate,
       maxLatencyMs:workload.maxLatencyMs,
       api:{usdPerMillionTokens:(pIn*prompt+pOut*output)/(prompt+output),
-        acceptanceRate:workload.api.acceptanceRate,latencyMs:workload.api.p95LatencyMs},
+        acceptanceRate:workload.api.acceptanceRate,latencyMs:workload.api.p95LatencyMs,
+        maxMonthlyAttempts:workload.api.maxMonthlyAttempts},
       reserved:{gpuCount:workload.reserved.gpuCount,usdPerGpuHour:gpu.priceUsdPerGpuHour,
         billableHours:workload.reserved.billableHours,
         measuredTokensPerSecondPerGpu:workload.reserved.measuredTokensPerSecondPerGpu,
